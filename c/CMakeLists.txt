@@ -9,6 +9,7 @@ set(CMAKE_C_EXTENSIONS OFF)
 
 add_library(${PROJECT_NAME} STATIC
     src/epoll_manager/epoll_manager.c
+    src/utils/net_endian.c
 )
 
 target_include_directories(${PROJECT_NAME} PUBLIC

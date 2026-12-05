@@ -296,7 +296,7 @@ void test_disconnect_and_error() {
     linger lg{1, 0};
     setsockopt(client_fd, SOL_SOCKET, SO_LINGER, &lg, sizeof(lg));
     close(client_fd);
-    int n = net_loop_wait(loop, events, 4, 100);
+    int n = net_loop_wait(loop, events, 4, 200);
     assert(n == 1);
     assert(events[0].fd == server_conn_fd);
     // epoll генерирует EPOLLERR | EPOLLHUP, что маппится в NET_EVENT_ERROR

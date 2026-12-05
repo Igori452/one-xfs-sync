@@ -9,6 +9,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 add_library(${PROJECT_NAME} STATIC
     src/utils/net_dispatcher.cpp
+    src/utils/net_codec.cpp
 )
 
 target_include_directories(${PROJECT_NAME} PUBLIC

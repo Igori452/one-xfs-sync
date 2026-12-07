@@ -12,8 +12,10 @@
 #include <unistd.h>
 #include <vector>
 
+namespace {
+
 // Вспомогательная функция для получения реального порта, если передан 0
-static uint16_t get_bound_port(int sock_fd) {
+uint16_t get_bound_port(int sock_fd) {
     sockaddr_in addr{};
     socklen_t len = sizeof(addr);
     int res = getsockname(sock_fd, reinterpret_cast<sockaddr*>(&addr), &len);
@@ -22,7 +24,7 @@ static uint16_t get_bound_port(int sock_fd) {
 }
 
 // Вспомогательная функция для создания блокирующего или неблокирующего клиента
-static int connect_client(uint16_t port, bool nonblocking = false) {
+int connect_client(uint16_t port, bool nonblocking = false) {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     assert(fd >= 0);
 
@@ -309,6 +311,8 @@ void test_disconnect_and_error() {
     net_loop_destroy(loop);
     std::cout << "[PASS] test_disconnect_and_error\n";
 }
+
+} // namespace
 
 int main() {
     test_lifecycle();

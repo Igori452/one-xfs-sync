@@ -1,4 +1,7 @@
 #include "one-xfs-sync/utils/net_framer.hpp"
+#include "one-xfs-sync/epoll_manager/epoll_manager.h"
+
+#include <array>
 
 bool net_framer::feed(std::span<const uint8_t> data)
 {
@@ -52,22 +55,49 @@ bool net_framer::feed(std::span<const uint8_t> data)
     return !net_messages_.empty();
 }
 
-bool net_framer::recv_from(int fd)
+std::size_t net_framer::recv_from(int fd)
 {
+    constexpr std::size_t buf_size {512};
+    ssize_t bytes {0};
+    std::size_t sum_bytes {0};
 
+    std::array<uint8_t, buf_size> buf;
+
+    do
+    {
+        bytes = net_loop_try_recv(fd, buf.data(), buf.size());
+        if (bytes <= 0)
+        {
+            break;
+        }
+
+        sum_bytes += bytes;
+        feed(std::span<const uint8_t>{buf.data(), static_cast<std::size_t>(bytes)});
+    }
+    while (static_cast<std::size_t>(bytes) == buf_size);
+
+    return static_cast<std::size_t>(sum_bytes);
 }
 
-std::optional<net_codec::net_message> pop()
+std::optional<net_codec::net_message> net_framer::pop()
 {
+    if (net_messages_.empty())
+    {
+        return std::nullopt;
+    }
 
+    auto msg {net_messages_.front()};
+    net_messages_.pop();
+    return msg;
 }
 
-bool has_message() noexcept
+bool net_framer::has_message() const noexcept
 {
-
+    return !net_messages_.empty();
 }
 
-void clear() noexcept
+void net_framer::clear() noexcept
 {
-
+    buffer_in_.clear();
+    net_messages_ = {};
 }

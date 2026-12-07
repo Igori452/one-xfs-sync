@@ -11,6 +11,8 @@
 #include <unistd.h>
 #include <vector>
 
+namespace {
+
 // Вспомогательная структура для пары соединённых локальных TCP-сокетов
 struct TcpPair {
     int listen_fd{-1};
@@ -47,7 +49,7 @@ struct TcpPair {
 };
 
 // Вспомогательная функция гарантированного вычитывания точного числа байт на клиенте
-static std::vector<uint8_t> recv_exact(int fd, size_t expected_bytes) {
+std::vector<uint8_t> recv_exact(int fd, size_t expected_bytes) {
     std::vector<uint8_t> result(expected_bytes);
     size_t total = 0;
     while (total < expected_bytes) {
@@ -356,6 +358,8 @@ void test_multiple_sockets_multiplexing() {
 
     net_loop_destroy(loop);
     std::cout << "[PASS] test_multiple_sockets_multiplexing\n";
+}
+
 }
 
 int main() {

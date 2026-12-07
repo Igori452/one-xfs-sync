@@ -7,6 +7,8 @@
 
 using namespace net_codec;
 
+namespace {
+
 void test_expected_frame_size() {
     // Валидные заголовки
     assert(expected_frame_size(static_cast<uint8_t>(net_message_t::ALLOC_THREADS_REQ)) == FULL_SIZE);
@@ -130,6 +132,8 @@ void test_decode_invalid_inputs() {
         assert(!decode(oversized_full).has_value());
     }
 }
+
+} //namespace
 
 int main() {
     test_expected_frame_size();

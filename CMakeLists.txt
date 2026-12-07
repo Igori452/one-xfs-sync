@@ -13,10 +13,7 @@ find_package(Threads REQUIRED)
 
 
 add_executable(net_loop_tests tests/unit/epoll_manager_tests.cpp)
-target_link_libraries(net_loop_tests PRIVATE 
-    c_layer
-    Threads::Threads
-)
+target_link_libraries(net_loop_tests PRIVATE c_layer Threads::Threads)
 target_compile_options(net_loop_tests PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME NetLoopUnitTests COMMAND net_loop_tests)
 
@@ -31,3 +28,9 @@ add_executable(net_codec_tests tests/unit/net_codec_tests.cpp)
 target_link_libraries(net_codec_tests PRIVATE cpp_layer)
 target_compile_options(net_codec_tests PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME NetCodecUnitTests COMMAND net_codec_tests)
+
+
+add_executable(net_framer_tests tests/unit/net_framer_tests.cpp)
+target_link_libraries(net_framer_tests PRIVATE cpp_layer)
+target_compile_options(net_framer_tests PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME NetFramerUnitTests COMMAND net_framer_tests)

@@ -13,6 +13,7 @@ std::optional<std::size_t> net_codec::expected_frame_size(const uint8_t msg_head
             return FULL_SIZE;
         case net_message_t::OK:
         case net_message_t::STOP_WORK:
+        case net_message_t::REGISTER_WORKER:
             return HEADER_SIZE;
         default:
             return std::nullopt;

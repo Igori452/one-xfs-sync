@@ -1,34 +1,13 @@
 #include "one-xfs-sync/core/connection_core.hpp"
 
-client_session::client_session(std::size_t connection_pool_size)
-{
-    connection_pool.reserve(connection_pool_size);
-}
+connection_core::connection_core(std::size_t expected_threads) {}
 
-void client_session::add_new_connection(int connection_fd) 
-{
-    connection_pool.emplace_back(connection_fd);
-}
+core_reply connection_core::on_new_connection(int client_fd) {}
 
-void connection_core::handle_new_connection(const message_new_connection& msg)
-{
-    sessions_.try_emplace(next_session_id_++, std::make_unique<client_session>(msg.connection_pool_size));
-}
+std::vector<core_reply> connection_core::on_data_received(int fd, std::span<const uint8_t> data) {}
 
-void connection_core::up_fd(std::size_t client_port, std::size_t connections_port) 
-{
-    /**
-     * TODO:
-     * Вызов сисколов которые создают необходимые сокеты.
-     */
-}
+core_reply connection_core::on_disconnect(int fd) {}
 
-void connection_core::down_fd()
-{
-    /**
-     * TODO:
-     * Закрытие ранее выделенных сокетов.
-     */
-}
+bool connection_core::client_is_ready(int client_fd) const noexcept {}
 
-connection_core::~connection_core() { down_fd(); }
+std::optional<std::vector<int>> connection_core::take_ready_connections(int client_fd) {}

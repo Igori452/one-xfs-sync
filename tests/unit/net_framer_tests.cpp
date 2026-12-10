@@ -29,7 +29,8 @@ void test_empty_and_initial_state()
     assert(!framer.pop().has_value());
 
     std::vector<uint8_t> empty;
-    assert(!framer.feed(empty));
+    // Пустой срез не является ошибкой протокола
+    assert(framer.feed(empty));
     assert(!framer.has_message());
 }
 
@@ -95,7 +96,8 @@ void test_byte_by_byte_fragmentation()
 
     for (std::size_t i = 0; i + 1 < bytes.size(); ++i)
     {
-        assert(!framer.feed(std::span<const uint8_t>{&bytes[i], 1}));
+        // Неполный кадр — формат валиден (true), но сообщения пока нет (false)
+        assert(framer.feed(std::span<const uint8_t>{&bytes[i], 1}));
         assert(!framer.has_message());
     }
 
@@ -121,6 +123,7 @@ void test_split_across_chunks_with_trailing_bytes()
 
     // Первый чанк: 9 байт первого + 4 байта второго = 13 байт
     assert(framer.feed(std::span<const uint8_t>{full.data(), 13}));
+    assert(framer.has_message());
 
     auto res1 = framer.pop();
     assert(res1.has_value());
@@ -129,6 +132,7 @@ void test_split_across_chunks_with_trailing_bytes()
 
     // Второй чанк: оставшиеся 7 байт второго сообщения
     assert(framer.feed(std::span<const uint8_t>{full.data() + 13, 7}));
+    assert(framer.has_message());
 
     auto res2 = framer.pop();
     assert(res2.has_value());
@@ -141,12 +145,14 @@ void test_clear_drops_incomplete_buffer()
     net_framer framer;
 
     auto partial = make_encoded(net_codec::net_message_t::OK, 555);
-    assert(!framer.feed(std::span<const uint8_t>{partial.data(), 4}));
+    assert(framer.feed(std::span<const uint8_t>{partial.data(), 4}));
+    assert(!framer.has_message());
 
     framer.clear();
 
     auto fresh = make_encoded(net_codec::net_message_t::STOP_WORK, 777);
     assert(framer.feed(fresh));
+    assert(framer.has_message());
 
     auto msg = framer.pop();
     assert(msg.has_value());
@@ -195,6 +201,72 @@ void test_recv_from_non_blocking_socketpair()
     close(fds[1]);
 }
 
+void test_invalid_header_sets_sticky_error_until_clear()
+{
+    net_framer framer;
+
+    // 1. Неизвестный тип сообщения (0xFF) сразу переводит парсер в ошибку
+    std::vector<uint8_t> garbage = {0xFF, 0x01, 0x02, 0x03};
+    assert(!framer.feed(garbage));
+    assert(!framer.has_message());
+
+    // 2. Состояние ошибки «залипает»: даже валидные байты отклоняются до clear()
+    auto valid = make_encoded(net_codec::net_message_t::OK, 42);
+    assert(!framer.feed(valid));
+    assert(!framer.has_message());
+
+    // 3. После явного clear() парсер снова штатно принимает сообщения
+    framer.clear();
+    assert(framer.feed(valid));
+    assert(framer.has_message());
+
+    auto msg = framer.pop();
+    assert(msg.has_value());
+    assert(msg->net_message_t_ == net_codec::net_message_t::OK);
+    assert(msg->session_id_ == 42u);
+}
+
+void test_valid_message_followed_by_garbage()
+{
+    net_framer framer;
+
+    auto m1 = make_encoded(net_codec::net_message_t::OK, 123);
+    std::vector<uint8_t> stream = m1;
+    stream.push_back(0xEE); // Битый тип второго кадра
+    stream.push_back(0x00);
+
+    // Первый кадр успевает распарситься, но из-за второго feed() возвращает false
+    assert(!framer.feed(stream));
+    assert(framer.has_message());
+
+    auto msg = framer.pop();
+    assert(msg.has_value());
+    assert(msg->session_id_ == 123u);
+    assert(!framer.has_message());
+
+    // Последующий вызов feed() всё так же заблокирован до clear()
+    auto m2 = make_encoded(net_codec::net_message_t::STOP_WORK, 456);
+    assert(!framer.feed(m2));
+}
+
+void test_garbage_appended_to_partial_valid_frame()
+{
+    net_framer framer;
+
+    auto valid = make_encoded(net_codec::net_message_t::OK, 77); // 9 байт
+    // Кладём первые 4 валидных байта — пока всё хорошо
+    assert(framer.feed(std::span<const uint8_t>{valid.data(), 4}));
+    assert(!framer.has_message());
+
+    // Досылаем оставшиеся 5 байт первого кадра + битый байт второго кадра
+    std::vector<uint8_t> tail(valid.begin() + 4, valid.end());
+    tail.push_back(0xAA);
+
+    assert(!framer.feed(tail));
+    assert(framer.has_message());
+    assert(framer.pop()->session_id_ == 77u);
+}
+
 } // namespace
 
 int main()
@@ -206,6 +278,9 @@ int main()
     test_split_across_chunks_with_trailing_bytes();
     test_clear_drops_incomplete_buffer();
     test_recv_from_non_blocking_socketpair();
+    test_invalid_header_sets_sticky_error_until_clear();
+    test_valid_message_followed_by_garbage();
+    test_garbage_appended_to_partial_valid_frame();
 
     std::cout << "All net_framer tests passed!\n";
     return 0;

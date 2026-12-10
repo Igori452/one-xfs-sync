@@ -18,7 +18,7 @@ void test_expected_frame_size() {
 
     // Невалидные заголовки
     assert(!expected_frame_size(0).has_value());
-    assert(!expected_frame_size(5).has_value());
+    assert(!expected_frame_size(50).has_value());
     assert(!expected_frame_size(255).has_value());
 }
 

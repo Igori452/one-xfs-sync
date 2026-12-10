@@ -5,18 +5,29 @@
 
 bool net_framer::feed(std::span<const uint8_t> data)
 {
-    if (data.empty())
+    if (has_error_)
     {
-        return !net_messages_.empty();
+        return false;
     }
 
-    auto parse_msgs = [this](std::span<const uint8_t> buf) -> std::size_t {
+    if (data.empty())
+    {
+        return true;
+    }
+
+    auto parse_msgs = [this](std::span<const uint8_t> buf) -> std::size_t 
+    {
  
         std::size_t offset {0};
         while (offset < buf.size())
         {
             auto expected_size = net_codec::expected_frame_size(buf[offset]);
-            if (!expected_size.has_value() || *expected_size > buf.size() - offset)
+            if (!expected_size.has_value())
+            {
+                has_error_ = true;
+                break;
+            }
+            else if (*expected_size > buf.size() - offset)
             {
                 break;
             }
@@ -24,6 +35,7 @@ bool net_framer::feed(std::span<const uint8_t> data)
             auto msg {net_codec::decode(buf.subspan(offset, *expected_size))};
             if (!msg.has_value())
             {
+                has_error_ = true;
                 break;
             }
 
@@ -36,7 +48,7 @@ bool net_framer::feed(std::span<const uint8_t> data)
     if (buffer_in_.empty())
     {
         std::size_t offset = parse_msgs(data);
-        if (offset < data.size())
+        if (offset < data.size() && !has_error_)
         {
             buffer_in_.insert(buffer_in_.end(), data.begin() + offset, data.end());
         }
@@ -46,13 +58,13 @@ bool net_framer::feed(std::span<const uint8_t> data)
         buffer_in_.insert(buffer_in_.end(), data.begin(), data.end());
         std::size_t offset = parse_msgs(buffer_in_);
 
-        if (offset > 0)
+        if (offset > 0 && !has_error_)
         {
             buffer_in_.erase(buffer_in_.begin(), buffer_in_.begin() + offset);
         }
     }
 
-    return !net_messages_.empty();
+    return !has_error_;
 }
 
 std::size_t net_framer::recv_from(int fd)
@@ -62,6 +74,7 @@ std::size_t net_framer::recv_from(int fd)
     std::size_t sum_bytes {0};
 
     std::array<uint8_t, buf_size> buf;
+    bool status;
 
     do
     {
@@ -72,9 +85,9 @@ std::size_t net_framer::recv_from(int fd)
         }
 
         sum_bytes += bytes;
-        feed(std::span<const uint8_t>{buf.data(), static_cast<std::size_t>(bytes)});
+        status = feed(std::span<const uint8_t>{buf.data(), static_cast<std::size_t>(bytes)});
     }
-    while (static_cast<std::size_t>(bytes) == buf_size);
+    while (status && static_cast<std::size_t>(bytes) == buf_size);
 
     return static_cast<std::size_t>(sum_bytes);
 }
@@ -98,6 +111,7 @@ bool net_framer::has_message() const noexcept
 
 void net_framer::clear() noexcept
 {
+    has_error_ = false;
     buffer_in_.clear();
     net_messages_ = {};
 }

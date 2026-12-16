@@ -25,14 +25,14 @@ class actor : public std::enable_shared_from_this<actor>
 
     protected:
         virtual void on_receive(const message& msg) = 0;
-        virtual void on_start() {}
-        virtual void on_stop() {}
+        virtual void on_notify();
+        virtual void on_stop();
 
     public:
+        actor() = default;
         virtual ~actor();
 
         void send(message msg_);
-
         void start();
         void stop();
 };

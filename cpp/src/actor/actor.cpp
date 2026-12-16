@@ -2,41 +2,51 @@
 
 void actor::run_loop() 
 {
-    message msg;
+    while(true)
     {
-        std::unique_lock lock(mutex_);
-        cv_.wait(lock, [this] {
-            return !mailbox_.empty() || !running_;
-        });
-        if (!running_ || mailbox_.empty()) return;
-        msg = std::move(mailbox_.front());
-        mailbox_.pop();
+        message msg;
+        {
+            std::unique_lock lock(mutex_);
+            cv_.wait(lock, [this] {
+                return !mailbox_.empty() || !running_;
+            });
+            if (!running_ || mailbox_.empty()) return;
+            msg = std::move(mailbox_.front());
+            mailbox_.pop();
+        }
+        on_receive(msg);
     }
-    on_receive(msg);
 }
 
 actor::~actor() { stop(); }
+
+void actor::on_notify() 
+{
+    cv_.notify_one();
+}
+
+void actor::on_stop() 
+{
+    cv_.notify_all();
+}
 
 void actor::send(message msg) 
 {
     {
         std::lock_guard lock(mutex_);
+        if (!running_) return;
         mailbox_.push(std::move(msg));
     }
-    cv_.notify_one();
+    on_notify();
 }
 
 void actor::start() 
 {
-    std::size_t mailbox_size = 0;
-    {
-        std::lock_guard lock(mutex_);
-        if (running_) return;
-        running_ = true;
-        thread_ = std::jthread([this] { run_loop(); });
-    }
-
-    on_start();
+    std::lock_guard lock(mutex_);
+    if (running_) return;
+    running_ = true;
+    thread_ = std::jthread([this] { run_loop(); });
+    
 }
 
 void actor::stop() 
@@ -46,8 +56,9 @@ void actor::stop()
         if (!running_) return;
         running_ = false;
     }
-    cv_.notify_all();
-    if (thread_.joinable()) thread_.join();
-    
     on_stop();
+    if (thread_.joinable()) 
+    {
+        thread_.join();
+    }
 }

@@ -11,6 +11,8 @@ add_library(${PROJECT_NAME} STATIC
     src/utils/net_dispatcher.cpp
     src/utils/net_codec.cpp
     src/utils/net_framer.cpp
+    
+    src/core/connection_core.cpp
 )
 
 target_include_directories(${PROJECT_NAME} PUBLIC

@@ -1,51 +1,174 @@
 #pragma once
 
-#include "one-xfs-sync/actor/message.hpp"
 #include "one-xfs-sync/utils/net_framer.hpp"
 
 #include <map>
 #include <memory>
+#include <set>
 
-struct core_reply 
+/**
+ * @brief Конечный автомат трёхстороннего рукопожатия и сборки пула рабочих соединений.
+ *
+ * Схема нормального цикла жизни сессии:
+ *
+ *   [Клиент]                                           [connection_core]
+ *      |                                                       |
+ *      |--- on_new_connection(control_fd, CLIENT_FD) --------->| (выделяет session_id)
+ *      |<-- ALLOC_THREADS_REQ(id, expected) -------------------|
+ *      |                                                       |
+ *      |--- ALLOC_THREADS_RESP(id, real) --------------------->| (создаёт client_session)
+ *      |                                                       |
+ *      |       --- on_new_connection(worker_fd, WORKER_FD) --->| (регистрация N воркеров)
+ *      |       --- REGISTER_WORKER(id) ----------------------->| (добавляет в connection_pool)
+ *      |                                                       |
+ *      |<-- OK(id), close_fd = false --------------------------| (когда pool.size() == real)
+ *      |                                                       |
+ *      |    [Оркестратор вызывает take_ready_connection(control_fd)]
+ *      |    ---> забирает готовую client_session и удаляет запись из connection_core
+ *
+ * Общие правила и реакция на отклонения:
+ * - Невалидные аргументы: отрицательные или дублирующиеся fd, а также пустые буферы
+ *   игнорируются (возвращается std::nullopt или пустая очередь).
+ * - Нарушения протокола и ошибки: битый кадр, неверный session_id, неожиданный тип сообщения,
+ *   повторная инициализация или переполнение пула приводят к немедленной очистке состояния
+ *   сокета (clear_client) и закрытию соединения (close_fd = true). Для клиента при этом
+ *   формируется сообщение STOP_WORK, для воркера — закрытие без ответа (std::nullopt).
+ * - Штатное завершение / разрыв: при получении STOP_WORK или обрыве активной сессии клиента
+ *   (on_disconnect) возвращается OK с флагом close_fd = true, а состояние полностью очищается.
+ * - Передача владения: после take_ready_connection() сессия удаляется из connection_core;
+ *   дальнейший контроль за сокетами и их закрытием переходит к рабочему пулу.
+ */
+
+
+/**
+ * @brief Роль нового входящего TCP-соединения при регистрации в ядре.
+ */
+enum class fd_type : uint8_t
 {
-    int target_fd {-1};
-    std::optional<net_codec::net_message> msg;
-    bool close_fd {false};
+    CLIENT_FD = 1,  ///< Управляющее соединение клиента (инициатор сессии).
+    WORKER_FD = 2   ///< Рабочее соединение (поток передачи данных), привязываемое к сессии.
 };
 
+
+/**
+ * @brief Исходящая команда от connection_core к сетевому диспетчеру.
+ *
+ * Описывает реакцию конечного автомата на сетевое событие: кому отправить ответное
+ * сообщение протокола и требуется ли закрыть сокет после отправки.
+ */
+struct core_reply 
+{
+    int target_fd {-1};                         ///< Дескриптор сокета-получателя ответа.
+    std::optional<net_codec::net_message> msg;  ///< Сообщение для сериализации и отправки (std::nullopt, если нужно только закрыть fd).
+    bool close_fd {false};                      ///< Флаг необходимости закрыть target_fd после отправки msg.
+};
+
+
+/**
+ * @brief Сформированный контекст клиентской сессии с собранным пулом рабочих соединений.
+ *
+ * Передаётся во внешний рабочий пул через take_ready_connection()
+ * после успешного завершения трёхстороннего рукопожатия.
+ */
+struct client_session
+{
+    uint64_t session_id;                ///< Уникальный идентификатор сессии.
+    int control_fd {-1};                ///< Дескриптор управляющего сокета клиента.
+    uint16_t real_threads_count {0};    ///< Согласованное количество рабочих потоков/соединений.
+    std::vector<int> connection_pool;   ///< Пул дескрипторов зарегистрированных рабочих соединений.
+
+    client_session() = delete;
+
+    /**
+     * @brief Конструирует сессию с предварительным резервированием памяти под пул воркеров.
+     * @param controller_fd Дескриптор управляющего сокета клиента.
+     * @param id            Уникальный идентификатор сессии.
+     * @param reserve_size  Согласованное количество рабочих соединений.
+     */
+    client_session(int controller_fd, uint64_t id, std::size_t reserve_size);
+};
+
+
+/**
+ * @brief Конечный автомат управления рукопожатием и сборкой пула соединений.
+ *
+ * Не выполняет системных вызовов ввода-вывода и не владеет файловыми дескрипторами напрямую —
+ * работает исключительно как чистая логика переходов состояний, возвращая инструкции (core_reply)
+ * для сетевого слоя.
+ */
 class connection_core
 {
     private:
-        struct client_session
-        {
-            int control_fd {-1};
-            std::vector<int> connection_pool;
+        uint16_t expected_threads_ {0};             ///< Рекомендуемое число потоков, запрашиваемое сервером у клиента.
 
-            client_session() = delete;
-            explicit client_session(std::size_t reserve_size);
-        };
+        std::set<int> workers_;                     ///< Дескрипторы подключившихся воркеров, ещё не приславших REGISTER_WORKER.
 
-        uint16_t expected_threads_ {0};
+        std::map<int, net_framer> net_framer_;      ///< Буферизующие парсеры входящего потока для активных на этапе рукопожатия fd.
+        std::map<int, uint64_t> fd_to_session_;     ///< Отображение управляющего client_fd в идентификатор его сессии.
 
-        std::map<int, net_framer> net_framer_;
-        std::map<int, uint64_t> fd_to_session_;
+        std::map<uint64_t, std::unique_ptr<client_session>> sessions_;  ///< Активные формируемые сессии, индексированные по session_id.
+        uint64_t next_session_id_ {1};                                  ///< Монотонно возрастающий генератор идентификаторов сессий.
 
-        std::map<uint64_t, std::unique_ptr<client_session>> sessions_;
-        uint64_t next_session_id_ {1};
+        /**
+         * @brief Полностью удаляет все внутренние записи, связанные с указанным дескриптором.
+         *
+         * Очищает сессию (если fd — управляющий сокет клиента), удаляет привязку fd_to_session_,
+         * фреймер из net_framer_ и запись из workers_.
+         *
+         * @param client_fd Дескриптор клиента или воркера для очистки.
+         */
+        void clear_client(int client_fd);
 
     public:
         connection_core() = delete;
+
+        /**
+         * @brief Инициализирует ядро рукопожатий с заданным целевым числом потоков на клиента.
+         * @param expected_threads Количество потоков, которое сервер будет запрашивать в ALLOC_THREADS_REQ.
+         */
         explicit connection_core(uint16_t expected_threads);
         
         connection_core(const connection_core&) = delete;
         connection_core& operator=(const connection_core&) = delete;
 
-        std::optional<core_reply> on_new_connection(int client_fd);
+        /**
+         * @brief Регистрирует новое принятое TCP-соединение в конечном автомате.
+         * @param fd   Дескриптор нового сокета.
+         * @param type Роль соединения (управляющий клиент или рабочий поток).
+         * @return Ответное сообщение ALLOC_THREADS_REQ для клиента или std::nullopt для воркера / при ошибке.
+         */
+        std::optional<core_reply> on_new_connection(int fd, fd_type type);
+
+        /**
+         * @brief Обрабатывает порцию сырых байт, прочитанных из сокета.
+         *
+         * Передаёт данные в соответствующий net_framer и последовательно применяет
+         * все распарсенные сообщения к состоянию сессий.
+         *
+         * @param fd   Дескриптор сокета-отправителя.
+         * @param data Срез полученных байт.
+         * @return Очередь команд core_reply для отправки в сеть или закрытия соединений.
+         */
         std::queue<core_reply> on_data_received(int fd, std::span<const uint8_t> data);
-        core_reply on_disconnect(int fd);
 
-        void clear_client(int client_fd);
+        /**
+         * @brief Обрабатывает событие закрытия или обрыва соединения на этапе рукопожатия.
+         * @param fd Дескриптор отключившегося сокета.
+         * @return Команда подтверждения/закрытия для активной сессии клиента или std::nullopt.
+         */
+        std::optional<core_reply> on_disconnect(int fd);
 
-        bool client_is_ready(int client_fd) const noexcept;
-        std::optional<std::vector<int>> take_ready_connections(int client_fd);
+        /**
+         * @brief Проверяет, собрала ли сессия клиента все заявленные рабочие соединения.
+         * @param client_fd Дескриптор управляющего сокета клиента.
+         * @return true, если рукопожатие полностью завершено и сессию можно забирать; иначе false.
+         */
+        bool client_is_ready(int client_fd) const;
+
+        /**
+         * @brief Извлекает готовую сессию с пулом воркеров и удаляет её из connection_core.
+         * @param client_fd Дескриптор управляющего сокета клиента.
+         * @return Сформированный объект client_session или std::nullopt, если сессия ещё не готова.
+         */
+        std::optional<client_session> take_ready_connection(int client_fd);
 };

@@ -34,3 +34,9 @@ add_executable(net_framer_tests tests/unit/net_framer_tests.cpp)
 target_link_libraries(net_framer_tests PRIVATE cpp_layer)
 target_compile_options(net_framer_tests PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME NetFramerUnitTests COMMAND net_framer_tests)
+
+
+add_executable(connection_core_tests tests/unit/connection_core_tests.cpp)
+target_link_libraries(connection_core_tests PRIVATE cpp_layer)
+target_compile_options(connection_core_tests PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME ConnectionCoreTests COMMAND connection_core_tests)

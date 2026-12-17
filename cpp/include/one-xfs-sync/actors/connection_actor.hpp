@@ -36,6 +36,8 @@ class connection_actor : public actor
         int listen_client_fd_ {-1};
         int listen_worker_fd_ {-1};
 
+        actor_ref_t orchestrator_;
+
         void run_loop() override;
         void handle_net_event(net_event_t event);
         bool is_running();
@@ -49,20 +51,28 @@ class connection_actor : public actor
     public:
         connection_actor() = delete;
         template<typename... Args>
-        connection_actor(int listen_client_fd, int listen_worker_fd, Args&&... args);
+        connection_actor(int listen_client_fd, int listen_worker_fd, actor_ref_t orchestrator, Args&&... args);
+
+        const Core& core() const noexcept;
 
         ~connection_actor() override;
 };
 
 template<connection_core_case Core>
 template<typename... Args>
-connection_actor<Core>::connection_actor(int listen_client_fd, int listen_worker_fd, Args&&... args) 
-    :  net_loop_(net_loop_create(), &net_loop_destroy),
+connection_actor<Core>::connection_actor(int listen_client_fd, int listen_worker_fd, actor_ref_t orchestrator, Args&&... args) 
+    :   net_loop_(net_loop_create(), &net_loop_destroy),
         net_dispatcher_(net_loop_.get()),
         connection_core_(std::forward<Args>(args)...),
         listen_client_fd_(listen_client_fd), 
-        listen_worker_fd_(listen_worker_fd)
+        listen_worker_fd_(listen_worker_fd),
+        orchestrator_(std::move(orchestrator))
 {
+    if (!orchestrator_)
+    {
+        throw std::invalid_argument("Orchestrator actor reference cannot be null");
+    }
+
     if (!net_loop_)
     {
         throw std::runtime_error("Failed to create net_loop_t");
@@ -106,6 +116,12 @@ void connection_actor<Core>::run_loop()
 template<connection_core_case Core>
 void connection_actor<Core>::handle_net_event(net_event_t event)
 {
+    auto clear_fd {[this](int fd) {
+        net_dispatcher_.clear_queue(fd);
+        connection_core_.on_disconnect(fd);
+        net_loop_close_fd(net_loop_.get(), fd);
+    }};
+
     switch (event.event_type)
     {
         case NET_EVENT_WAKEUP:
@@ -149,10 +165,7 @@ void connection_actor<Core>::handle_net_event(net_event_t event)
                     ssize_t recv_bytes {net_loop_try_recv(event.fd, buf, sizeof(buf))};
                     if (recv_bytes < 0)
                     {
-                        net_dispatcher_.clear_queue(event.fd);
-                        connection_core_.on_disconnect(event.fd);
-                        net_loop_close_fd(net_loop_.get(), event.fd);
-
+                        clear_fd(event.fd);
                         break;
                     }
                     if (recv_bytes == 0) break;
@@ -188,7 +201,8 @@ void connection_actor<Core>::handle_net_event(net_event_t event)
                                     {
                                         net_loop_remove_fd(net_loop_.get(), worker);
                                     }
-                                    // TODO: передать *session оркестратору
+                                    
+                                    orchestrator_->send(message{std::move(*session)});
                                 }
                             }
                         }
@@ -202,14 +216,16 @@ void connection_actor<Core>::handle_net_event(net_event_t event)
         }
         case NET_EVENT_WRITE:
         {
+            if (!net_dispatcher_.on_writable(event.fd))
+            {
+                clear_fd(event.fd);
+            }
             break;
         }
         case NET_EVENT_DISCONNECT:
-        {
-            break;
-        }
         case NET_EVENT_ERROR:
         {
+            clear_fd(event.fd);
             break;
         }
         default:
@@ -259,6 +275,9 @@ std::optional<message> connection_actor<Core>::try_pop_message()
 
     return msg;
 }
+
+template<connection_core_case Core>
+const Core& connection_actor<Core>::core() const noexcept { return connection_core_; }
 
 template<connection_core_case Core>
 connection_actor<Core>::~connection_actor()

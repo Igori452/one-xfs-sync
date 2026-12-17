@@ -111,6 +111,17 @@ bool net_loop_add_fd(net_loop_t* net_loop, int fd);
 bool net_loop_remove_fd(net_loop_t* net_loop, int fd);
 
 /**
+ * @brief Исключает файловый дескриптор из epoll и закрывает его.
+ *
+ * Гарантирует закрытие fd даже в случае, если дескриптор не был зарегистрирован в epoll.
+ *
+ * @param net_loop Указатель на контекст событийного цикла.
+ * @param fd       Закрываемый файловый дескриптор.
+ * @return true при успешном закрытии; false при невалидных аргументах или ошибке close().
+ */
+bool net_loop_close_fd(net_loop_t* net_loop, int fd);
+
+/**
  * @brief Блокирует поток до наступления сетевых событий, сигнала wakeup или истечения таймаута.
  *
  * Автоматически сбрасывает счётчик eventfd при получении NET_EVENT_WAKEUP и преобразует

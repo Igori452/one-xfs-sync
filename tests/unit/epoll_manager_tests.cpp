@@ -312,6 +312,37 @@ void test_disconnect_and_error() {
     std::cout << "[PASS] test_disconnect_and_error\n";
 }
 
+// Тест корретного закрытия и удаления сокета из epoll
+void test_close_fd()
+{
+    net_loop_t* loop = net_loop_create();
+    assert(loop != nullptr);
+
+    // Отрицательный fd возвращает false
+    assert(!net_loop_close_fd(loop, -1));
+
+    // Если net_loop == NULL, валидный fd всё равно закрывается
+    int sv[2];
+    assert(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, sv) == 0);
+    assert(net_loop_close_fd(nullptr, sv[0]));
+    errno = 0;
+    assert(fcntl(sv[0], F_GETFD) == -1 && errno == EBADF);
+
+    // Штатное удаление из epoll и закрытие fd
+    assert(net_loop_add_fd(loop, sv[1]));
+    assert(net_loop_close_fd(loop, sv[1]));
+
+    // Проверяем, что дескриптор действительно закрыт ядром
+    errno = 0;
+    assert(fcntl(sv[1], F_GETFD) == -1 && errno == EBADF);
+
+    // Повторное закрытие уже закрытого fd возвращает false
+    assert(!net_loop_close_fd(loop, sv[1]));
+
+    net_loop_destroy(loop);
+    std::cout << "[PASS] test_close_fd\n";
+}
+
 } // namespace
 
 int main() {
@@ -322,6 +353,7 @@ int main() {
     test_tcp_echo_flow();
     test_epollout_backpressure();
     test_disconnect_and_error();
+    test_close_fd();
     std::cout << "\nAll unit tests passed successfully!\n";
     return 0;
 }

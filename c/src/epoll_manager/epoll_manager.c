@@ -252,6 +252,22 @@ bool net_loop_remove_fd(net_loop_t* net_loop, int fd)
     return true;
 }
 
+bool net_loop_close_fd(net_loop_t* net_loop, int fd)
+{
+    if (fd < 0)
+    {
+        return false;
+    }
+
+    if (net_loop != NULL)
+    {
+        net_loop_remove_fd(net_loop, fd);
+    }
+
+    return close(fd) == 0;
+}
+
+
 int net_loop_wait(net_loop_t* net_loop, net_event_t* out_events, size_t max_events, int timeout)
 {
     if (net_loop == NULL || out_events == NULL || max_events == 0)

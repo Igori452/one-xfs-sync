@@ -26,6 +26,7 @@ class net_dispatcher
         {
             std::vector<uint8_t> buffer;        ///< Накопитель неотправленных байтов (сохраняет capacity при очистке).
             std::size_t offset {0};             ///< Смещение начала неотправленного остатка (позволяет избежать смещения в vector).
+            bool close_after_send {false};
         };
 
         std::map<int, out_queue> out_queue_;    ///< Очереди отправки, индексированные по дескриптору сокета (fd).
@@ -55,7 +56,7 @@ class net_dispatcher
          * @return true, если данные отправлены или успешно поставлены в очередь;
          *         false при фатальной ошибке сокета или невалидных параметрах.
          */
-        bool send(int fd, std::span<const uint8_t> data);
+        bool send(int fd, std::span<const uint8_t> data, bool close_after_send = false);
 
         /**
          * @brief Обрабатывает событие готовности сокета к записи (NET_EVENT_WRITE).

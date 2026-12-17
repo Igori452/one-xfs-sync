@@ -114,6 +114,90 @@ void connection_actor<Core>::handle_net_event(net_event_t event)
         }
         case NET_EVENT_READ:
         {
+            if (event.fd == listen_client_fd_)
+            {
+                while (true)
+                {
+                    int client_fd = net_loop_accept(net_loop_.get(), listen_client_fd_);
+                    if (client_fd < 0) break;
+
+                    if (auto rep = connection_core_.on_new_connection(client_fd, fd_type::CLIENT_FD); rep && rep->msg)
+                    {
+                        if (auto encoded = net_codec::encode(*rep->msg))
+                        {
+                            net_dispatcher_.send(rep->target_fd, *encoded, rep->close_fd);
+                        }
+                    }
+                }
+            }
+            else if (event.fd == listen_worker_fd_)
+            {
+                while(true)
+                {
+                    int worker_fd {net_loop_accept(net_loop_.get(), listen_worker_fd_)};
+                    if (worker_fd < 0) break;
+
+                    connection_core_.on_new_connection(worker_fd, fd_type::WORKER_FD);
+                }
+            }
+            else 
+            {
+                uint8_t buf[1024];
+
+                while (true)
+                {
+                    ssize_t recv_bytes {net_loop_try_recv(event.fd, buf, sizeof(buf))};
+                    if (recv_bytes < 0)
+                    {
+                        net_dispatcher_.clear_queue(event.fd);
+                        connection_core_.on_disconnect(event.fd);
+                        net_loop_close_fd(net_loop_.get(), event.fd);
+
+                        break;
+                    }
+                    if (recv_bytes == 0) break;
+
+                    std::span<const uint8_t> data {buf, static_cast<std::size_t>(recv_bytes)};
+                    auto answers_queue {connection_core_.on_data_received(event.fd, data)};
+
+                    while(!answers_queue.empty())
+                    {
+                        core_reply& reply {answers_queue.front()};
+
+                        if (reply.target_fd >= 0)
+                        {
+                            if (reply.msg.has_value())
+                            {
+                                if (auto encoded = net_codec::encode(*reply.msg))
+                                {
+                                    net_dispatcher_.send(reply.target_fd, *encoded, reply.close_fd);
+                                }
+                            }
+                            else if (reply.close_fd)
+                            {   
+                                net_dispatcher_.clear_queue(reply.target_fd);
+                                net_loop_close_fd(net_loop_.get(), reply.target_fd);
+                            }
+
+                            if (connection_core_.client_is_ready(reply.target_fd))
+                            {
+                                if (auto session {connection_core_.take_ready_connection(reply.target_fd)})
+                                {
+                                    net_loop_remove_fd(net_loop_.get(), session->control_fd);
+                                    for(int worker : session->connection_pool)
+                                    {
+                                        net_loop_remove_fd(net_loop_.get(), worker);
+                                    }
+                                    // TODO: передать *session оркестратору
+                                }
+                            }
+                        }
+
+                        answers_queue.pop();
+                    }
+                }
+            }
+
             break;
         }
         case NET_EVENT_WRITE:

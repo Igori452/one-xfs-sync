@@ -40,8 +40,6 @@ class connection_actor : public actor
 
         void run_loop() override;
         void handle_net_event(net_event_t event);
-        bool is_running();
-        std::optional<message> try_pop_message();
 
     protected:
         void on_receive(const message& msg) override;
@@ -202,7 +200,7 @@ void connection_actor<Core>::handle_net_event(net_event_t event)
                                         net_loop_remove_fd(net_loop_.get(), worker);
                                     }
                                     
-                                    orchestrator_->send(message{std::move(*session)});
+                                    //orchestrator_->send(message{std::move(*session)});
                                 }
                             }
                         }
@@ -252,28 +250,6 @@ template<connection_core_case Core>
 void connection_actor<Core>::on_stop() 
 {
     on_notify();
-}
-
-template<connection_core_case Core>
-bool connection_actor<Core>::is_running()
-{
-    std::unique_lock lock(mutex_);
-    return running_;
-}
-
-template<connection_core_case Core>
-std::optional<message> connection_actor<Core>::try_pop_message()
-{
-    std::unique_lock lock(mutex_);
-    if (mailbox_.empty())
-    {
-        return std::nullopt;
-    }
-
-    message msg {mailbox_.front()};
-    mailbox_.pop();
-
-    return msg;
 }
 
 template<connection_core_case Core>

@@ -1,4 +1,3 @@
-#undef NDEBUG
 #include <cassert>
 #include <cstdint>
 #include <iostream>

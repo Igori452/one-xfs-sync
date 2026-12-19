@@ -62,3 +62,23 @@ void actor::stop()
         thread_.join();
     }
 }
+
+bool actor::is_running()
+{
+    std::unique_lock lock(mutex_);
+    return running_;
+}
+
+std::optional<message> actor::try_pop_message()
+{
+    std::unique_lock lock(mutex_);
+    if (mailbox_.empty())
+    {
+        return std::nullopt;
+    }
+
+    message msg {mailbox_.front()};
+    mailbox_.pop();
+
+    return msg;
+}

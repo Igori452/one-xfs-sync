@@ -18,11 +18,24 @@ concept connection_core_case = requires(T core, int fd, fd_type type, std::span<
     { core.on_data_received(fd, data) }         -> std::same_as<std::queue<core_reply>>;
     { core.on_disconnect(fd) }                  -> std::same_as<std::optional<core_reply>>;
     { std::as_const(core).client_is_ready(fd) } -> std::same_as<bool>;
-    { core.take_ready_connection(fd) }          -> std::same_as<std::optional<client_session>>;     
+    { core.take_ready_connection(fd) }          -> std::same_as<std::optional<client_session>>;
+    { core.clear_all_clients() } noexcept       -> std::same_as<void>;   
+};
+
+struct listen_fds 
+{
+    int client_fd;
+    int worker_fd;
+};
+
+struct listen_ports 
+{
+    uint16_t client_port;
+    uint16_t worker_port;
 };
 
 template <connection_core_case Core = connection_core>
-class connection_actor : public actor
+class connection_actor : public supervised_actor
 {
     private:
 
@@ -35,21 +48,27 @@ class connection_actor : public actor
 
         int listen_client_fd_ {-1};
         int listen_worker_fd_ {-1};
-
-        actor_ref_t orchestrator_;
+        listen_ports ports_cfg_;
 
         void run_loop() override;
         void handle_net_event(net_event_t event);
+        void init() const;
 
     protected:
         void on_receive(const message& msg) override;
         void on_notify() override;
         void on_stop() override;
 
+        void on_cleanup() noexcept override;
+        void on_init() override;
+
     public:
         connection_actor() = delete;
         template<typename... Args>
-        connection_actor(int listen_client_fd, int listen_worker_fd, actor_ref_t orchestrator, Args&&... args);
+        explicit connection_actor(listen_fds fds, actor_ref_t orchestrator, Args&&... args);
+
+        template<typename... Args>
+        explicit connection_actor(listen_ports ports, actor_ref_t orchestrator, Args&&... args);
 
         const Core& core() const noexcept;
 
@@ -58,32 +77,47 @@ class connection_actor : public actor
 
 template<connection_core_case Core>
 template<typename... Args>
-connection_actor<Core>::connection_actor(int listen_client_fd, int listen_worker_fd, actor_ref_t orchestrator, Args&&... args) 
-    :   net_loop_(net_loop_create(), &net_loop_destroy),
+connection_actor<Core>::connection_actor(listen_fds fds, actor_ref_t orchestrator, Args&&... args) 
+    :   supervised_actor(std::move(orchestrator)),
+        net_loop_(net_loop_create(), &net_loop_destroy),
         net_dispatcher_(net_loop_.get()),
         connection_core_(std::forward<Args>(args)...),
-        listen_client_fd_(listen_client_fd), 
-        listen_worker_fd_(listen_worker_fd),
-        orchestrator_(std::move(orchestrator))
+        listen_client_fd_(fds.client_fd), 
+        listen_worker_fd_(fds.worker_fd)
 {
-    if (!orchestrator_)
+    if (!net_loop_add_fd(listen_client_fd_)) 
     {
-        throw std::invalid_argument("Orchestrator actor reference cannot be null");
+        close(listen_client_fd_);
+        listen_client_fd_ = -1;
     }
 
-    if (!net_loop_)
+    if (!net_loop_add_fd(listen_worker_fd_)) 
     {
-        throw std::runtime_error("Failed to create net_loop_t");
+        close(listen_worker_fd_);
+        listen_worker_fd_ = -1;
     }
+    init();
+    ports_cfg_ = listen_ports{get_local_port(listen_client_fd_), get_local_port(listen_worker_fd_)};
+}
 
-    if (listen_client_fd_ >= 0 && !net_loop_add_fd(net_loop_.get(), listen_client_fd_)) 
-    {
-        throw std::runtime_error("Failed to register listen_client_fd");
+template<connection_core_case Core>
+template<typename... Args>
+connection_actor<Core>::connection_actor(listen_ports ports, actor_ref_t orchestrator, Args&&... args)
+    :   supervised_actor(std::move(orchestrator)),
+        net_loop_(net_loop_create(), &net_loop_destroy),
+        net_dispatcher_(net_loop_.get()),
+        connection_core_(std::forward<Args>(args)...),
+        listen_client_fd_(net_loop_create_listen_socket(net_loop_.get(), ports.client_port)), 
+        listen_worker_fd_(net_loop_create_listen_socket(net_loop_.get(), ports.worker_port)),
+        ports_cfg_(std::move(ports))
+{
+    try {
+        init();
     }
-
-    if (listen_worker_fd_ >= 0 && !net_loop_add_fd(net_loop_.get(), listen_worker_fd_))
+    catch(...)
     {
-        throw std::runtime_error("Failed to register listen_worker_fd");
+        on_cleanup();
+        throw;
     }
 }
 
@@ -232,6 +266,30 @@ void connection_actor<Core>::handle_net_event(net_event_t event)
 }
 
 template<connection_core_case Core>
+void connection_actor<Core>::init() const
+{
+    if (!orchestrator_)
+    {
+        throw std::invalid_argument("Orchestrator actor reference cannot be null");
+    }
+
+    if (!net_loop_)
+    {
+        throw std::runtime_error("Failed to create net_loop_t");
+    }
+
+    if (listen_client_fd_ < 0) 
+    {
+        throw std::runtime_error("Failed to register listen_client_fd");
+    }
+
+    if (listen_worker_fd_ < 0)
+    {
+        throw std::runtime_error("Failed to register listen_worker_fd");
+    }
+}
+
+template<connection_core_case Core>
 void connection_actor<Core>::on_receive(const message& msg)
 {
 
@@ -250,6 +308,33 @@ template<connection_core_case Core>
 void connection_actor<Core>::on_stop() 
 {
     on_notify();
+}
+
+template<connection_core_case Core>
+void connection_actor<Core>::on_cleanup() noexcept
+{
+    net_dispatcher_.clear_all_queue();
+    connection_core_.clear_all_clients();
+
+    if (listen_client_fd_ >= 0) ::close(listen_client_fd_);
+    listen_client_fd_ = -1;
+
+    if (listen_worker_fd_ >= 0) ::close(listen_worker_fd_);
+    listen_worker_fd_ = -1;
+
+    net_dispatcher_ = net_dispatcher{nullptr};
+    net_loop_.reset();
+}
+
+template<connection_core_case Core>
+void connection_actor<Core>::on_init()
+{
+    net_loop_.reset(net_loop_create());
+    net_dispatcher_ = net_dispatcher(net_loop_.get());
+    listen_client_fd_ = net_loop_create_listen_socket(net_loop_.get(), ports_cfg_.client_port);
+    listen_worker_fd_ = net_loop_create_listen_socket(net_loop_.get(), ports_cfg_.worker_port);
+
+    init();
 }
 
 template<connection_core_case Core>

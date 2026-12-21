@@ -115,11 +115,10 @@ bool net_loop_remove_fd(net_loop_t* net_loop, int fd);
  *
  * Гарантирует закрытие fd даже в случае, если дескриптор не был зарегистрирован в epoll.
  *
- * @param net_loop Указатель на контекст событийного цикла.
  * @param fd       Закрываемый файловый дескриптор.
  * @return true при успешном закрытии; false при невалидных аргументах или ошибке close().
  */
-bool net_loop_close_fd(net_loop_t* net_loop, int fd);
+bool net_loop_close_fd(int fd);
 
 /**
  * @brief Блокирует поток до наступления сетевых событий, сигнала wakeup или истечения таймаута.
@@ -134,6 +133,8 @@ bool net_loop_close_fd(net_loop_t* net_loop, int fd);
  * @return Количество записанных в out_events событий (>= 0) или -1 при системной ошибке.
  */
 int net_loop_wait(net_loop_t* net_loop, net_event_t* out_events, size_t max_events, int timeout);
+
+uint16_t get_local_port(int fd);
 
 #ifdef __cplusplus
 }

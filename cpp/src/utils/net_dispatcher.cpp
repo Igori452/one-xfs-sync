@@ -109,6 +109,11 @@ void net_dispatcher::clear_queue(int fd)
     out_queue_.erase(it);
 }
 
+void net_dispatcher::clear_all_queue() 
+{
+    out_queue_.clear();
+}
+
 bool net_dispatcher::has_pending(int fd) const noexcept
 {
     auto it = out_queue_.find(fd);

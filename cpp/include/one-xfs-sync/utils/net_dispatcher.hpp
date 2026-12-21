@@ -79,6 +79,8 @@ class net_dispatcher
          */
         void clear_queue(int fd);
 
+        void clear_all_queue() noexcept;
+
         /**
          * @brief Проверяет наличие неотправленных данных в очереди сокета.
          * @param fd Дескриптор сокета.

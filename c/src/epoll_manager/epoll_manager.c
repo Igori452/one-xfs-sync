@@ -252,21 +252,15 @@ bool net_loop_remove_fd(net_loop_t* net_loop, int fd)
     return true;
 }
 
-bool net_loop_close_fd(net_loop_t* net_loop, int fd)
+bool net_loop_close_fd(int fd)
 {
     if (fd < 0)
     {
         return false;
     }
 
-    if (net_loop != NULL)
-    {
-        net_loop_remove_fd(net_loop, fd);
-    }
-
     return close(fd) == 0;
 }
-
 
 int net_loop_wait(net_loop_t* net_loop, net_event_t* out_events, size_t max_events, int timeout)
 {
@@ -320,4 +314,28 @@ int net_loop_wait(net_loop_t* net_loop, net_event_t* out_events, size_t max_even
     }
 
     return n;
+}
+
+uint16_t get_local_port(int fd)
+{
+    struct sockaddr_storage addr;
+
+    if (getsockname(fd, (struct sockaddr*)&addr, sizeof(addr)) == -1)
+    {
+        return 0;
+    }
+
+    if (addr.ss_family == AF_INET)
+    {
+        const struct sockaddr_in *s = (const struct sockaddr_in*)&addr;
+        return ntohs(s->sin_port);
+    }
+
+    if (addr.ss_family == AF_INET6)
+    {
+        const struct sockaddr_in6 *s = (const struct sockaddr_in6*)&addr;
+        return ntohs(s->sin6_port);
+    }
+
+    return 0;
 }

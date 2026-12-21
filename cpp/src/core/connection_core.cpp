@@ -1,4 +1,47 @@
 #include "one-xfs-sync/core/connection_core.hpp"
+#include "one-xfs-sync/epoll_manager/epoll_manager.h"
+
+#include <utility>
+
+unique_fd::unique_fd(int fd) noexcept : fd_(fd) {}
+
+unique_fd::unique_fd(unique_fd&& other) noexcept : fd_(std::exchange(other.fd_, -1)) {}
+
+unique_fd& unique_fd::operator=(unique_fd&& other) noexcept
+{
+    if (this != &other)
+    {
+        reset(std::exchange(other.fd_, -1));
+    }
+
+    return *this;
+}
+
+unique_fd::operator bool() const noexcept
+{
+    return fd_ >= 0;
+}
+
+int unique_fd::get() noexcept
+{
+    return fd_;
+}
+
+void unique_fd::reset(int new_fd) noexcept
+{
+    if (fd_ >= 0) net_loop_close_fd(fd_);
+    fd_ = new_fd;
+}
+
+int unique_fd::release() noexcept
+{
+    return std::exchange(fd_, -1);
+}
+
+unique_fd::~unique_fd() noexcept
+{
+    reset();
+}
 
 client_session::client_session(int controller_fd, uint64_t id, std::size_t reserve_size) 
     : session_id(id), control_fd(controller_fd), real_threads_count(reserve_size)
@@ -212,40 +255,34 @@ std::optional<core_reply> connection_core::on_disconnect(int fd)
     return core_reply{control_fd, msg_answer, true};
 }
 
-void connection_core::clear_client(int fd) 
+void connection_core::clear_client(int fd) noexcept
 {
     if (fd < 0)
     {
         return;
     }
 
-    if (fd_to_session_.contains(fd) && sessions_.contains(fd_to_session_.at(fd)))
+    if (auto map_it = fd_to_session_.find(fd); map_it != fd_to_session_.end())
     {
-
-        auto& pool {sessions_.at(fd_to_session_.at(fd))->connection_pool};
-        for (auto& item : pool)
+        if (auto sess_it = sessions_.find(map_it->second); sess_it != sessions_.end())
         {
-            net_framer_.erase(item);
+            if (sess_it->second)
+            {
+                auto& pool = sess_it->second->connection_pool;
+                for (int item : pool)
+                {
+                    net_framer_.erase(item);
+                }
+                pool.clear();
+            }
+            sessions_.erase(sess_it);
         }
 
-        pool.clear();
-        sessions_.erase(fd_to_session_.at(fd));
+        fd_to_session_.erase(map_it);
     }
 
-    if (fd_to_session_.contains(fd))
-    {
-        fd_to_session_.erase(fd);
-    }
-
-    if (net_framer_.contains(fd))
-    {   
-        net_framer_.erase(fd);
-    }
-
-    if (workers_.contains(fd))
-    {
-        workers_.erase(fd);
-    }
+    net_framer_.erase(fd);
+    workers_.erase(fd);
 }
 
 bool connection_core::client_is_ready(int fd) const
@@ -270,4 +307,12 @@ std::optional<client_session> connection_core::take_ready_connection(int fd)
     clear_client(fd);
 
     return session;
+}
+
+void connection_core::clear_all_clients() noexcept
+{
+    sessions_.clear();
+    workers_.clear();
+    fd_to_session_.clear();
+    net_framer_.clear();
 }

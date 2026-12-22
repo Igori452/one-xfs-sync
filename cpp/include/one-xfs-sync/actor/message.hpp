@@ -89,3 +89,9 @@ using message = std::variant<
     sys_actor_failed,
     msg_connection_actor_session_ready
 >;
+
+template <typename... Ts>
+struct overloaded : Ts...
+{
+    using Ts::opearator()...;
+};

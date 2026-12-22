@@ -51,7 +51,7 @@ class connection_actor : public supervised_actor
         void init() const;
 
     protected:
-        void on_receive(const message& msg) override;
+        void on_receive(message& msg) override;
         void on_notify() override;
         void on_stop() override;
 

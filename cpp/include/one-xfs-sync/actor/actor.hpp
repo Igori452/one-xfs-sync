@@ -25,7 +25,7 @@ class actor : public std::enable_shared_from_this<actor>
         bool is_running();
         std::optional<message> try_pop_message();
 
-        virtual void on_receive(const message& msg) = 0;
+        virtual void on_receive(message& msg) = 0;
         virtual void on_notify();
         virtual void on_stop();
 

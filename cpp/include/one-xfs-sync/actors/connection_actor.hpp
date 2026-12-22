@@ -6,26 +6,22 @@
 #include "one-xfs-sync/epoll_manager/epoll_manager.h"
 #include "one-xfs-sync/utils/net_dispatcher.hpp"
 
+#include "one-xfs-sync/actors/orchestrator_actor.hpp"
+
 #include <concepts>
 #include <utility>
 #include <cerrno>
 #include <stdexcept>
 
 template<typename T>
-concept connection_core_case = requires(T core, int fd, fd_type type, std::span<const uint8_t> data) 
+concept connection_core_case = requires(T core, unique_fd ufd, int fd, fd_type type, std::span<const uint8_t> data) 
 {
-    { core.on_new_connection(fd, type) }        -> std::same_as<std::optional<core_reply>>;
-    { core.on_data_received(fd, data) }         -> std::same_as<std::queue<core_reply>>;
-    { core.on_disconnect(fd) }                  -> std::same_as<std::optional<core_reply>>;
-    { std::as_const(core).client_is_ready(fd) } -> std::same_as<bool>;
-    { core.take_ready_connection(fd) }          -> std::same_as<std::optional<client_session>>;
-    { core.clear_all_clients() } noexcept       -> std::same_as<void>;   
-};
-
-struct listen_fds 
-{
-    int client_fd;
-    int worker_fd;
+    { core.on_new_connection(std::move(ufd), type) } -> std::same_as<std::optional<core_reply>>;
+    { core.on_data_received(fd, data) }              -> std::same_as<std::queue<core_reply>>;
+    { core.on_disconnect(fd) }                       -> std::same_as<void>;
+    { std::as_const(core).client_is_ready(fd) }      -> std::same_as<bool>;
+    { core.take_ready_connection(fd) }               -> std::same_as<std::optional<client_session>>;
+    { core.clear_all_clients() } noexcept            -> std::same_as<void>;   
 };
 
 struct listen_ports 
@@ -46,9 +42,9 @@ class connection_actor : public supervised_actor
         net_dispatcher net_dispatcher_;
         Core connection_core_;
 
-        int listen_client_fd_ {-1};
-        int listen_worker_fd_ {-1};
-        listen_ports ports_cfg_;
+        unique_fd listen_client_fd_ {-1};
+        unique_fd listen_worker_fd_ {-1};
+        listen_ports ports_cfg_ {};
 
         void run_loop() override;
         void handle_net_event(net_event_t event);
@@ -64,41 +60,15 @@ class connection_actor : public supervised_actor
 
     public:
         connection_actor() = delete;
-        template<typename... Args>
-        explicit connection_actor(listen_fds fds, actor_ref_t orchestrator, Args&&... args);
 
         template<typename... Args>
         explicit connection_actor(listen_ports ports, actor_ref_t orchestrator, Args&&... args);
 
         const Core& core() const noexcept;
+        const listen_ports& active_ports() const noexcept;
 
         ~connection_actor() override;
 };
-
-template<connection_core_case Core>
-template<typename... Args>
-connection_actor<Core>::connection_actor(listen_fds fds, actor_ref_t orchestrator, Args&&... args) 
-    :   supervised_actor(std::move(orchestrator)),
-        net_loop_(net_loop_create(), &net_loop_destroy),
-        net_dispatcher_(net_loop_.get()),
-        connection_core_(std::forward<Args>(args)...),
-        listen_client_fd_(fds.client_fd), 
-        listen_worker_fd_(fds.worker_fd)
-{
-    if (!net_loop_add_fd(listen_client_fd_)) 
-    {
-        close(listen_client_fd_);
-        listen_client_fd_ = -1;
-    }
-
-    if (!net_loop_add_fd(listen_worker_fd_)) 
-    {
-        close(listen_worker_fd_);
-        listen_worker_fd_ = -1;
-    }
-    init();
-    ports_cfg_ = listen_ports{get_local_port(listen_client_fd_), get_local_port(listen_worker_fd_)};
-}
 
 template<connection_core_case Core>
 template<typename... Args>
@@ -108,11 +78,12 @@ connection_actor<Core>::connection_actor(listen_ports ports, actor_ref_t orchest
         net_dispatcher_(net_loop_.get()),
         connection_core_(std::forward<Args>(args)...),
         listen_client_fd_(net_loop_create_listen_socket(net_loop_.get(), ports.client_port)), 
-        listen_worker_fd_(net_loop_create_listen_socket(net_loop_.get(), ports.worker_port)),
-        ports_cfg_(std::move(ports))
+        listen_worker_fd_(net_loop_create_listen_socket(net_loop_.get(), ports.worker_port))
 {
     try {
         init();
+        ports_cfg_.client_port = get_local_port(listen_client_fd_.get());
+        ports_cfg_.worker_port = get_local_port(listen_worker_fd_.get());
     }
     catch(...)
     {
@@ -134,13 +105,20 @@ void connection_actor<Core>::run_loop()
         while(auto msg = try_pop_message())
         {
             if (!is_running()) break;
-            on_receive(*msg);
+            if (handle_system_message(*msg)) continue;
+
+            safe_execute([this, &msg](){ on_receive(*msg); });
         }
 
-        for (int i {0}; i < evs; ++i)
+        if (state_ == state_t::RUNNING)
         {
-            if (!is_running()) break;
-            handle_net_event(events[i]);
+            safe_execute([this, &events, evs](){
+                for (int i {0}; i < evs; ++i)
+                {
+                    if (!is_running() || state_ != state_t::RUNNING) break;
+                    handle_net_event(events[i]);
+                }
+            });
         }
     }
 }
@@ -151,7 +129,6 @@ void connection_actor<Core>::handle_net_event(net_event_t event)
     auto clear_fd {[this](int fd) {
         net_dispatcher_.clear_queue(fd);
         connection_core_.on_disconnect(fd);
-        net_loop_close_fd(net_loop_.get(), fd);
     }};
 
     switch (event.event_type)
@@ -162,30 +139,30 @@ void connection_actor<Core>::handle_net_event(net_event_t event)
         }
         case NET_EVENT_READ:
         {
-            if (event.fd == listen_client_fd_)
+            if (event.fd == listen_client_fd_.get())
             {
                 while (true)
                 {
-                    int client_fd = net_loop_accept(net_loop_.get(), listen_client_fd_);
-                    if (client_fd < 0) break;
+                    unique_fd client_fd {net_loop_accept(net_loop_.get(), listen_client_fd_.get())};
+                    if (client_fd.get() < 0) break;
 
-                    if (auto rep = connection_core_.on_new_connection(client_fd, fd_type::CLIENT_FD); rep && rep->msg)
+                    if (auto rep = connection_core_.on_new_connection(std::move(client_fd), fd_type::CLIENT_FD))
                     {
-                        if (auto encoded = net_codec::encode(*rep->msg))
+                        if (auto encoded = net_codec::encode(rep->msg))
                         {
-                            net_dispatcher_.send(rep->target_fd, *encoded, rep->close_fd);
+                            net_dispatcher_.send(rep->target_fd, *encoded);
                         }
                     }
                 }
             }
-            else if (event.fd == listen_worker_fd_)
+            else if (event.fd == listen_worker_fd_.get())
             {
                 while(true)
                 {
-                    int worker_fd {net_loop_accept(net_loop_.get(), listen_worker_fd_)};
-                    if (worker_fd < 0) break;
+                    unique_fd worker_fd {net_loop_accept(net_loop_.get(), listen_worker_fd_.get())};
+                    if (worker_fd.get() < 0) break;
 
-                    connection_core_.on_new_connection(worker_fd, fd_type::WORKER_FD);
+                    connection_core_.on_new_connection(std::move(worker_fd), fd_type::WORKER_FD);
                 }
             }
             else 
@@ -211,27 +188,19 @@ void connection_actor<Core>::handle_net_event(net_event_t event)
 
                         if (reply.target_fd >= 0)
                         {
-                            if (reply.msg.has_value())
+                            if (auto encoded = net_codec::encode(reply.msg))
                             {
-                                if (auto encoded = net_codec::encode(*reply.msg))
-                                {
-                                    net_dispatcher_.send(reply.target_fd, *encoded, reply.close_fd);
-                                }
-                            }
-                            else if (reply.close_fd)
-                            {   
-                                net_dispatcher_.clear_queue(reply.target_fd);
-                                net_loop_close_fd(net_loop_.get(), reply.target_fd);
+                                net_dispatcher_.send(reply.target_fd, *encoded);
                             }
 
                             if (connection_core_.client_is_ready(reply.target_fd))
                             {
                                 if (auto session {connection_core_.take_ready_connection(reply.target_fd)})
                                 {
-                                    net_loop_remove_fd(net_loop_.get(), session->control_fd);
-                                    for(int worker : session->connection_pool)
+                                    net_loop_remove_fd(net_loop_.get(), session->control_fd.get());
+                                    for(const auto& worker : session->connection_pool)
                                     {
-                                        net_loop_remove_fd(net_loop_.get(), worker);
+                                        net_loop_remove_fd(net_loop_.get(), worker.get());
                                     }
                                     
                                     //orchestrator_->send(message{std::move(*session)});
@@ -278,19 +247,19 @@ void connection_actor<Core>::init() const
         throw std::runtime_error("Failed to create net_loop_t");
     }
 
-    if (listen_client_fd_ < 0) 
+    if (listen_client_fd_.get() < 0) 
     {
         throw std::runtime_error("Failed to register listen_client_fd");
     }
 
-    if (listen_worker_fd_ < 0)
+    if (listen_worker_fd_.get() < 0)
     {
         throw std::runtime_error("Failed to register listen_worker_fd");
     }
 }
 
 template<connection_core_case Core>
-void connection_actor<Core>::on_receive(const message& msg)
+void connection_actor<Core>::on_receive(const message&)
 {
 
 }
@@ -316,29 +285,39 @@ void connection_actor<Core>::on_cleanup() noexcept
     net_dispatcher_.clear_all_queue();
     connection_core_.clear_all_clients();
 
-    if (listen_client_fd_ >= 0) ::close(listen_client_fd_);
-    listen_client_fd_ = -1;
-
-    if (listen_worker_fd_ >= 0) ::close(listen_worker_fd_);
-    listen_worker_fd_ = -1;
-
-    net_dispatcher_ = net_dispatcher{nullptr};
-    net_loop_.reset();
+    listen_client_fd_.reset();
+    listen_worker_fd_.reset();
 }
 
 template<connection_core_case Core>
 void connection_actor<Core>::on_init()
 {
-    net_loop_.reset(net_loop_create());
-    net_dispatcher_ = net_dispatcher(net_loop_.get());
-    listen_client_fd_ = net_loop_create_listen_socket(net_loop_.get(), ports_cfg_.client_port);
-    listen_worker_fd_ = net_loop_create_listen_socket(net_loop_.get(), ports_cfg_.worker_port);
+    if (!net_loop_)
+    {
+        net_loop_.reset(net_loop_create());
+        net_dispatcher_ = net_dispatcher(net_loop_.get());
+    }
+    listen_client_fd_.reset(net_loop_create_listen_socket(net_loop_.get(), ports_cfg_.client_port));
+    listen_worker_fd_.reset(net_loop_create_listen_socket(net_loop_.get(), ports_cfg_.worker_port));
 
     init();
+
+    if (ports_cfg_.client_port == 0)
+    {
+        ports_cfg_.client_port = get_local_port(listen_client_fd_.get());
+    }
+
+    if (ports_cfg_.worker_port == 0)
+    {
+        ports_cfg_.worker_port = get_local_port(listen_worker_fd_.get());
+    }
 }
 
 template<connection_core_case Core>
 const Core& connection_actor<Core>::core() const noexcept { return connection_core_; }
+
+template<connection_core_case Core>
+const listen_ports& connection_actor<Core>::active_ports() const noexcept { return ports_cfg_; }
 
 template<connection_core_case Core>
 connection_actor<Core>::~connection_actor()

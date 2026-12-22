@@ -2,12 +2,9 @@
 
 #include <arpa/inet.h>
 #include <cassert>
-#include <chrono>
 #include <cstring>
 #include <fcntl.h>
 #include <iostream>
-#include <netinet/in.h>
-#include <sys/socket.h>
 #include <thread>
 #include <unistd.h>
 #include <vector>
@@ -319,28 +316,64 @@ void test_close_fd()
     assert(loop != nullptr);
 
     // Отрицательный fd возвращает false
-    assert(!net_loop_close_fd(loop, -1));
+    assert(!net_loop_close_fd(-1));
 
     // Если net_loop == NULL, валидный fd всё равно закрывается
     int sv[2];
     assert(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, sv) == 0);
-    assert(net_loop_close_fd(nullptr, sv[0]));
+    assert(net_loop_close_fd(sv[0]));
     errno = 0;
     assert(fcntl(sv[0], F_GETFD) == -1 && errno == EBADF);
 
     // Штатное удаление из epoll и закрытие fd
     assert(net_loop_add_fd(loop, sv[1]));
-    assert(net_loop_close_fd(loop, sv[1]));
+    assert(net_loop_close_fd(sv[1]));
 
     // Проверяем, что дескриптор действительно закрыт ядром
     errno = 0;
     assert(fcntl(sv[1], F_GETFD) == -1 && errno == EBADF);
 
     // Повторное закрытие уже закрытого fd возвращает false
-    assert(!net_loop_close_fd(loop, sv[1]));
+    assert(!net_loop_close_fd(sv[1]));
 
     net_loop_destroy(loop);
     std::cout << "[PASS] test_close_fd\n";
+}
+
+// Тест получения локального порта сокета (get_local_port)
+void test_get_local_port()
+{
+    // Невалидный дескриптор возвращает 0
+    assert(get_local_port(-1) == 0);
+
+    // Не-сокет (например, pipe) возвращает 0
+    int pipe_fds[2];
+    assert(pipe(pipe_fds) == 0);
+    assert(get_local_port(pipe_fds[0]) == 0);
+    close(pipe_fds[0]);
+    close(pipe_fds[1]);
+
+    // Слушающий сокет, привязанный к порту 0 (эфемерный порт)
+    net_loop_t* loop = net_loop_create();
+    assert(loop != nullptr);
+
+    int listen_fd = net_loop_create_listen_socket(loop, 0);
+    assert(listen_fd >= 0);
+
+    uint16_t bound_port = get_local_port(listen_fd);
+    assert(bound_port > 0);
+    assert(bound_port == get_bound_port(listen_fd));
+
+    // Клиентский сокет получает свой эфемерный порт после connect()
+    int client_fd = connect_client(bound_port);
+    uint16_t client_port = get_local_port(client_fd);
+    assert(client_port > 0);
+    assert(client_port != bound_port);
+
+    close(client_fd);
+    close(listen_fd);
+    net_loop_destroy(loop);
+    std::cout << "[PASS] test_get_local_port\n";
 }
 
 } // namespace
@@ -354,6 +387,7 @@ int main() {
     test_epollout_backpressure();
     test_disconnect_and_error();
     test_close_fd();
+    test_get_local_port();
     std::cout << "\nAll unit tests passed successfully!\n";
     return 0;
 }

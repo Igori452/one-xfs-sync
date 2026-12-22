@@ -134,6 +134,15 @@ bool net_loop_close_fd(int fd);
  */
 int net_loop_wait(net_loop_t* net_loop, net_event_t* out_events, size_t max_events, int timeout);
 
+/**
+ * @brief Возвращает локальный порт (в порядке байт хоста), привязанный к сокету.
+ *
+ * Полезно для определения фактического порта, назначенного операционной системой
+ * при привязке к эфемерному порту (порт 0).
+ *
+ * @param fd Файловый дескриптор открытого сокета.
+ * @return Номер порта (> 0) при успехе или 0 в случае невалидного дескриптора либо ошибки getsockname().
+ */
 uint16_t get_local_port(int fd);
 
 #ifdef __cplusplus

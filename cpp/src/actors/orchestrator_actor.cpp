@@ -14,7 +14,7 @@ void supervised_actor::on_reset()
     on_init();
 }
 
-void supervised_actor::handle_system_message(const message& msg)
+bool supervised_actor::handle_system_message(const message& msg)
 {
 
 }

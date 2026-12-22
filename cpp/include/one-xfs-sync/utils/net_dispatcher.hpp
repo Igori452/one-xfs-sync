@@ -26,7 +26,6 @@ class net_dispatcher
         {
             std::vector<uint8_t> buffer;        ///< Накопитель неотправленных байтов (сохраняет capacity при очистке).
             std::size_t offset {0};             ///< Смещение начала неотправленного остатка (позволяет избежать смещения в vector).
-            bool close_after_send {false};
         };
 
         std::map<int, out_queue> out_queue_;    ///< Очереди отправки, индексированные по дескриптору сокета (fd).
@@ -44,6 +43,9 @@ class net_dispatcher
         net_dispatcher(const net_dispatcher&) = delete;
         net_dispatcher& operator=(const net_dispatcher&) = delete;
 
+        net_dispatcher(net_dispatcher&&) noexcept = default;
+        net_dispatcher& operator=(net_dispatcher&&) noexcept = default;
+
         /**
          * @brief Инициирует неблокирующую отправку данных в указанный сокет.
          *
@@ -56,7 +58,7 @@ class net_dispatcher
          * @return true, если данные отправлены или успешно поставлены в очередь;
          *         false при фатальной ошибке сокета или невалидных параметрах.
          */
-        bool send(int fd, std::span<const uint8_t> data, bool close_after_send = false);
+        bool send(int fd, std::span<const uint8_t> data);
 
         /**
          * @brief Обрабатывает событие готовности сокета к записи (NET_EVENT_WRITE).
@@ -79,6 +81,12 @@ class net_dispatcher
          */
         void clear_queue(int fd);
 
+        /**
+         * @brief Очищает все исходящие очереди отправки для всех дескрипторов и освобождает память.
+         *
+         * Используется при полной очистке состояния сетевого диспетчера, остановке
+         * или аварийном сбросе (reset) сетевого актора.
+         */
         void clear_all_queue() noexcept;
 
         /**

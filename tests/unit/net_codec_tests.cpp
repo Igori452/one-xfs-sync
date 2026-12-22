@@ -1,9 +1,7 @@
 #include "one-xfs-sync/utils/net_codec.hpp"
 
 #include <cassert>
-#include <cstdint>
 #include <iostream>
-#include <vector>
 
 using namespace net_codec;
 

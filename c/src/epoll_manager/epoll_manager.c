@@ -319,8 +319,9 @@ int net_loop_wait(net_loop_t* net_loop, net_event_t* out_events, size_t max_even
 uint16_t get_local_port(int fd)
 {
     struct sockaddr_storage addr;
+    socklen_t len = sizeof(addr);
 
-    if (getsockname(fd, (struct sockaddr*)&addr, sizeof(addr)) == -1)
+    if (getsockname(fd, (struct sockaddr*)&addr, &len) == -1)
     {
         return 0;
     }

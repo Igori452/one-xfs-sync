@@ -1,6 +1,5 @@
 #include "one-xfs-sync/actor/actor.hpp"
 
-
 class orchestrator_actor : public actor 
 {
 
@@ -23,7 +22,7 @@ class supervised_actor : public actor
         template <typename Func>
         void safe_execute(Func&& func);
 
-        void handle_system_message(const message& msg);
+        bool handle_system_message(const message& msg);
 
     public:
         supervised_actor() = delete;
@@ -35,7 +34,7 @@ void supervised_actor::safe_execute(Func&& func)
 {
     if (state_ == state_t::FAILED) return;
 
-    auto handle_error {[this](const message& msg){
+    auto handle_error {[this]() noexcept {
         state_ = state_t::FAILED;
         on_cleanup();
     }};

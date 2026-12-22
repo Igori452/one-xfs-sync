@@ -1,50 +1,8 @@
 #include "one-xfs-sync/core/connection_core.hpp"
 #include "one-xfs-sync/epoll_manager/epoll_manager.h"
 
-#include <utility>
-
-unique_fd::unique_fd(int fd) noexcept : fd_(fd) {}
-
-unique_fd::unique_fd(unique_fd&& other) noexcept : fd_(std::exchange(other.fd_, -1)) {}
-
-unique_fd& unique_fd::operator=(unique_fd&& other) noexcept
-{
-    if (this != &other)
-    {
-        reset(std::exchange(other.fd_, -1));
-    }
-
-    return *this;
-}
-
-unique_fd::operator bool() const noexcept
-{
-    return fd_ >= 0;
-}
-
-int unique_fd::get() noexcept
-{
-    return fd_;
-}
-
-void unique_fd::reset(int new_fd) noexcept
-{
-    if (fd_ >= 0) net_loop_close_fd(fd_);
-    fd_ = new_fd;
-}
-
-int unique_fd::release() noexcept
-{
-    return std::exchange(fd_, -1);
-}
-
-unique_fd::~unique_fd() noexcept
-{
-    reset();
-}
-
-client_session::client_session(int controller_fd, uint64_t id, std::size_t reserve_size) 
-    : session_id(id), control_fd(controller_fd), real_threads_count(reserve_size)
+client_session::client_session(unique_fd controller_fd, uint64_t id, std::size_t reserve_size) 
+    : session_id(id), control_fd(std::move(controller_fd)), real_threads_count(reserve_size)
 {
 
     connection_pool.reserve(reserve_size);
@@ -52,17 +10,19 @@ client_session::client_session(int controller_fd, uint64_t id, std::size_t reser
 
 connection_core::connection_core(uint16_t expected_threads) : expected_threads_(expected_threads) {}
 
-std::optional<core_reply> connection_core::on_new_connection(int fd, fd_type type) 
+std::optional<core_reply> connection_core::on_new_connection(unique_fd fd, fd_type type) 
 {
-    if (fd < 0 || net_framer_.contains(fd) || fd_to_session_.contains(fd))
+    if (fd.get() < 0 || net_framer_.contains(fd.get()) || fd_to_session_.contains(fd.get()))
     {
         return std::nullopt;
     }
 
+    int val_fd {fd.get()};
     if (type == fd_type::CLIENT_FD)
     {
-        net_framer_.try_emplace(fd);
-        fd_to_session_.try_emplace(fd, next_session_id_);
+        net_framer_.try_emplace(val_fd);
+        fd_to_session_.try_emplace(val_fd, next_session_id_);
+        clients_.try_emplace(val_fd, std::move(fd));
 
         net_codec::net_message msg_answer 
         {
@@ -71,12 +31,12 @@ std::optional<core_reply> connection_core::on_new_connection(int fd, fd_type typ
             expected_threads_
         };
 
-        return core_reply{fd, msg_answer};
+        return core_reply{val_fd, msg_answer};
     }
     else if (type == fd_type::WORKER_FD)
     {
-        net_framer_.try_emplace(fd);
-        workers_.emplace(fd);
+        net_framer_.try_emplace(val_fd);
+        workers_.try_emplace(val_fd, std::move(fd));
     }
     
     return std::nullopt;
@@ -91,33 +51,8 @@ std::queue<core_reply> connection_core::on_data_received(int fd, std::span<const
 
     auto get_error_answer = [this](int client_fd) -> std::queue<core_reply>
     {
-        std::queue<core_reply> stop_work_answer;
-
-        bool worker {false};
-        if (!fd_to_session_.contains(client_fd))
-        {
-            worker = true;
-        }
-
-        if (!worker)
-        {
-            net_codec::net_message msg_answer 
-            {
-                net_codec::net_message_t::STOP_WORK,
-                fd_to_session_.at(client_fd),
-                std::nullopt
-            };
-
-            stop_work_answer.emplace(client_fd, msg_answer, true);
-        }
-        else 
-        {
-            stop_work_answer.emplace(client_fd, std::nullopt, true);
-        }
-
         clear_client(client_fd);
-
-        return stop_work_answer;
+        return {};
     };
 
     auto& framer {net_framer_[fd]};
@@ -155,12 +90,15 @@ std::queue<core_reply> connection_core::on_data_received(int fd, std::span<const
                     ||  !msg.thread_count_.has_value() 
                     ||  *msg.thread_count_ < 1 
                     ||  msg.session_id_ != fd_to_session_.at(fd) 
-                    ||  sessions_.contains(msg.session_id_))
+                    ||  sessions_.contains(msg.session_id_)
+                    ||  !clients_.contains(fd))
                 {
                     return get_error_answer(fd);
                 }
 
-                sessions_.try_emplace(msg.session_id_, std::make_unique<client_session>(fd, msg.session_id_, *(msg.thread_count_)));
+                auto client_it {clients_.find(fd)};
+                sessions_.try_emplace(msg.session_id_, std::make_unique<client_session>(std::move(client_it->second), msg.session_id_, *(msg.thread_count_)));
+                clients_.erase(client_it);
 
                 break;
             }
@@ -174,10 +112,11 @@ std::queue<core_reply> connection_core::on_data_received(int fd, std::span<const
                     return get_error_answer(fd);
                 }
 
-                auto& session = sessions_.at(msg.session_id_);
+                auto& session {sessions_.at(msg.session_id_)};
 
-                session->connection_pool.emplace_back(fd);
-                workers_.erase(fd);
+                auto worker_it {workers_.find(fd)};
+                session->connection_pool.emplace_back(std::move(worker_it->second));
+                workers_.erase(worker_it);
                 net_framer_.erase(fd);
 
                 if (session->real_threads_count == session->connection_pool.size())
@@ -188,7 +127,7 @@ std::queue<core_reply> connection_core::on_data_received(int fd, std::span<const
                         msg.session_id_,
                         std::nullopt
                     };
-                    answers.emplace(core_reply{session->control_fd, msg_answer, false});
+                    answers.emplace(core_reply{session->control_fd.get(), msg_answer});
                 }
 
                 break;
@@ -199,14 +138,6 @@ std::queue<core_reply> connection_core::on_data_received(int fd, std::span<const
                 {
                     return get_error_answer(fd);
                 }
-
-                net_codec::net_message msg_answer
-                {
-                    net_codec::net_message_t::OK,
-                    msg.session_id_,
-                    std::nullopt
-                };
-                answers.emplace(core_reply{sessions_.at(msg.session_id_)->control_fd, msg_answer, true});
 
                 clear_client(fd);
 
@@ -222,37 +153,9 @@ std::queue<core_reply> connection_core::on_data_received(int fd, std::span<const
     return answers;
 }
 
-std::optional<core_reply> connection_core::on_disconnect(int fd) 
+void connection_core::on_disconnect(int fd) 
 {
-    if (fd < 0)
-    {
-        return std::nullopt;
-    }
-
-    if (!fd_to_session_.contains(fd))
-    {
-        clear_client(fd);
-        return std::nullopt;
-    }
-
-    uint64_t session {fd_to_session_.at(fd)};
-    if (!sessions_.contains(session))
-    {
-        clear_client(fd);
-        return std::nullopt;
-    }
-
-    int control_fd {sessions_.at(session)->control_fd};
     clear_client(fd);
-
-    net_codec::net_message msg_answer
-    {
-        net_codec::net_message_t::OK,
-        session,
-        std::nullopt
-    };
-
-    return core_reply{control_fd, msg_answer, true};
 }
 
 void connection_core::clear_client(int fd) noexcept
@@ -269,9 +172,9 @@ void connection_core::clear_client(int fd) noexcept
             if (sess_it->second)
             {
                 auto& pool = sess_it->second->connection_pool;
-                for (int item : pool)
+                for (auto& item : pool)
                 {
-                    net_framer_.erase(item);
+                    net_framer_.erase(item.get());
                 }
                 pool.clear();
             }
@@ -283,6 +186,7 @@ void connection_core::clear_client(int fd) noexcept
 
     net_framer_.erase(fd);
     workers_.erase(fd);
+    clients_.erase(fd);
 }
 
 bool connection_core::client_is_ready(int fd) const
@@ -315,4 +219,5 @@ void connection_core::clear_all_clients() noexcept
     workers_.clear();
     fd_to_session_.clear();
     net_framer_.clear();
+    clients_.clear();
 }

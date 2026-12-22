@@ -2,14 +2,8 @@
 
 #include <arpa/inet.h>
 #include <cassert>
-#include <cstdint>
-#include <cstring>
 #include <iostream>
-#include <netinet/in.h>
-#include <numeric>
-#include <sys/socket.h>
 #include <unistd.h>
-#include <vector>
 #include <fcntl.h>
 
 namespace {
@@ -361,88 +355,48 @@ void test_multiple_sockets_multiplexing() {
     std::cout << "[PASS] test_multiple_sockets_multiplexing\n";
 }
 
-// Тест для проверки автоматического закрытия сокета после отправки всех нужных данных
-void test_close_after_send()
+// Тест полной очистки всех очередей отправки (clear_all_queue)
+void test_clear_all_queue()
 {
     net_loop_t* loop = net_loop_create();
     assert(loop != nullptr);
 
-    net_dispatcher dispatcher(loop);
-
-    // Все данные уходят сразу -> сокет закрывается немедленно
-    int sv1[2];
+    int sv1[2], sv2[2];
     assert(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, sv1) == 0);
-    assert(net_loop_add_fd(loop, sv1[0]));
-
-    std::vector<uint8_t> small_msg{10, 20, 30, 40};
-    assert(dispatcher.send(sv1[0], small_msg, true));
-    assert(!dispatcher.has_pending(sv1[0]));
-
-    // Проверяем, что sv1[0] уже закрыт ядром
-    errno = 0;
-    assert(fcntl(sv1[0], F_GETFD) == -1 && errno == EBADF);
-
-    // Проверяем, что получатель прочитал все байты и увидел закрытие (EOF = 0)
-    uint8_t recv_buf[16]{};
-    assert(recv(sv1[1], recv_buf, sizeof(recv_buf), 0) == 4);
-    assert(recv(sv1[1], recv_buf, sizeof(recv_buf), 0) == 0);
-    close(sv1[1]);
-
-    // Частичная отправка -> сокет закрывается только после on_writable
-    int sv2[2];
     assert(socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, sv2) == 0);
+
+    // Регистрируем отправляющие концы в net_loop
+    assert(net_loop_add_fd(loop, sv1[0]));
     assert(net_loop_add_fd(loop, sv2[0]));
 
-    // Уменьшаем буфер отправки, чтобы гарантированно вызвать EAGAIN (partial write)
+    // Уменьшаем буфер отправки, чтобы гарантированно сработал EAGAIN и данные легли в очередь
     int sndbuf = 4096;
+    setsockopt(sv1[0], SOL_SOCKET, SO_SNDBUF, &sndbuf, sizeof(sndbuf));
     setsockopt(sv2[0], SOL_SOCKET, SO_SNDBUF, &sndbuf, sizeof(sndbuf));
 
-    std::vector<uint8_t> large_msg(256 * 1024, 0xAB);
-    assert(dispatcher.send(sv2[0], large_msg, /*close_after_send=*/true));
+    net_dispatcher dispatcher(loop);
+    std::vector<uint8_t> big_payload(256 * 1024, 0xAB);
 
-    // Пока в очереди есть остаток, сокет НЕ должен быть закрыт
+    // Заполняем очереди для обоих сокетов
+    assert(dispatcher.send(sv1[0], big_payload));
+    assert(dispatcher.send(sv2[0], big_payload));
+    assert(dispatcher.has_pending(sv1[0]));
     assert(dispatcher.has_pending(sv2[0]));
-    errno = 0;
-    assert(fcntl(sv2[0], F_GETFD) != -1);
 
-    // Вычитываем данные на стороне приёмника и доотправляем остаток через on_writable
-    std::size_t total_received = 0;
-    std::vector<uint8_t> drain_buf(32 * 1024);
+    // Очищаем все очереди разом
+    dispatcher.clear_all_queue();
 
-    while (dispatcher.has_pending(sv2[0]))
-    {
-        ssize_t r = recv(sv2[1], drain_buf.data(), drain_buf.size(), 0);
-        if (r > 0)
-        {
-            total_received += static_cast<std::size_t>(r);
-        }
-        assert(dispatcher.on_writable(sv2[0]));
-    }
+    assert(!dispatcher.has_pending(sv1[0]));
+    assert(!dispatcher.has_pending(sv2[0]));
 
-    // Как только очередь опустела, sv2[0] должен быть автоматически закрыт
-    errno = 0;
-    assert(fcntl(sv2[0], F_GETFD) == -1 && errno == EBADF);
+    // Повторный вызов на пустом диспетчере безопасен
+    dispatcher.clear_all_queue();
 
-    // Дочитываем остаток из буфера приёмника и проверяем полный объём + EOF
-    while (true)
-    {
-        ssize_t r = recv(sv2[1], drain_buf.data(), drain_buf.size(), 0);
-        if (r > 0)
-        {
-            total_received += static_cast<std::size_t>(r);
-        }
-        else
-        {
-            assert(r == 0); // Удалённый конец закрыт
-            break;
-        }
-    }
-
-    assert(total_received == large_msg.size());
+    close(sv1[0]);
+    close(sv1[1]);
+    close(sv2[0]);
     close(sv2[1]);
     net_loop_destroy(loop);
-
-    std::cout << "[PASS] test_close_after_send\n";
 }
 
 }
@@ -454,7 +408,7 @@ int main() {
     test_clear_queue();
     test_error_handling_and_edge_cases();
     test_multiple_sockets_multiplexing();
-    test_close_after_send();
+    test_clear_all_queue();
     std::cout << "\nAll net_dispatcher tests passed successfully!\n";
     return 0;
 }

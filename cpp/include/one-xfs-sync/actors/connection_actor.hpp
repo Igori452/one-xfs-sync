@@ -203,7 +203,7 @@ void connection_actor<Core>::handle_net_event(net_event_t event)
                                         net_loop_remove_fd(net_loop_.get(), worker.get());
                                     }
                                     
-                                    //orchestrator_->send(message{std::move(*session)});
+                                    orchestrator_->send(message{msg_connection_actor_session_ready{std::move(*session)}});
                                 }
                             }
                         }
@@ -259,10 +259,7 @@ void connection_actor<Core>::init() const
 }
 
 template<connection_core_case Core>
-void connection_actor<Core>::on_receive(const message&)
-{
-
-}
+void connection_actor<Core>::on_receive(const message&) {}
 
 template<connection_core_case Core>
 void connection_actor<Core>::on_notify() 

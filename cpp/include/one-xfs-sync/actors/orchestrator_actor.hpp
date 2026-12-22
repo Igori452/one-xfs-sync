@@ -1,3 +1,5 @@
+#pragma once
+
 #include "one-xfs-sync/actor/actor.hpp"
 
 class orchestrator_actor : public actor 
@@ -20,9 +22,9 @@ class supervised_actor : public actor
         virtual void on_init() = 0;
 
         template <typename Func>
-        void safe_execute(Func&& func);
+        void safe_execute(Func&& func) noexcept;
 
-        bool handle_system_message(const message& msg);
+        bool handle_system_message(const message& msg) noexcept;
 
     public:
         supervised_actor() = delete;
@@ -30,25 +32,29 @@ class supervised_actor : public actor
 };
 
 template <typename Func>
-void supervised_actor::safe_execute(Func&& func)
+void supervised_actor::safe_execute(Func&& func) noexcept
 {
     if (state_ == state_t::FAILED) return;
 
-    auto handle_error {[this]() noexcept {
+    auto handle_error {[this](std::string_view msg) noexcept {
         state_ = state_t::FAILED;
         on_cleanup();
+
+        try{
+            orchestrator_->send(sys_actor_failed{shared_from_this(), std::string(msg)});
+        } catch (...) {}
     }};
 
     try
     {
         func();
     }
-    catch(const std::exception& ex)
+    catch(const std::exception& e)
     {
-        //handle_error();
+        handle_error(e.what());
     }
     catch(...)
     {
-        //handle_error();
+        handle_error("Unknown fatal exception");
     }
 }

@@ -1,16 +1,13 @@
 #pragma once
 
+#include "one-xfs-sync/actor/message.hpp"
+
 #include <thread>
 #include <memory>
 #include <queue>
 #include <mutex>
 #include <condition_variable>
 #include <optional>
-
-#include "one-xfs-sync/actor/message.hpp"
-
-class actor;
-using actor_ref_t = std::shared_ptr<actor>;
 
 class actor : public std::enable_shared_from_this<actor>
 {

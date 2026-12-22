@@ -1,6 +1,10 @@
 #pragma once
 
+#include "one-xfs-sync/actor/actor.hpp"
 #include "one-xfs-sync/core/connection_core.hpp"
+
+class actor;
+using actor_ref_t = std::shared_ptr<actor>;
 
 #include <variant>
 

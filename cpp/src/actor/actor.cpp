@@ -77,7 +77,7 @@ std::optional<message> actor::try_pop_message()
         return std::nullopt;
     }
 
-    message msg {mailbox_.front()};
+    message msg {std::move(mailbox_.front())};
     mailbox_.pop();
 
     return msg;

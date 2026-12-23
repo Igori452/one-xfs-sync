@@ -17,7 +17,7 @@ using actor_ref_t = std::shared_ptr<actor>;
 struct sys_ping 
 {
     actor_ref_t sender; ///< Ссылка на инициатора проверки (обычно оркестратор).
-    uint64_t seq {0};   ///< Монотонно возрастающий порядковый номер запроса для сопоставления с ответом.
+    std::size_t seq;
 };
 
 /**
@@ -39,7 +39,7 @@ struct sys_restart
 struct sys_pong
 {
     actor_ref_t sender; ///< Ссылка на откликнувшийся актор.
-    uint64_t seq {0};   ///< Порядковый номер запроса, скопированный из соответствующего sys_ping.
+    std::size_t seq;
     bool is_starting;   ///< Флаг штатного рабочего состояния актора (true — RUNNING, false — FAILED).
 };
 

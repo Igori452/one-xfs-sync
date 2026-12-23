@@ -22,12 +22,19 @@ class actor : public std::enable_shared_from_this<actor>
         bool running_ {false};
 
     protected:
+        using clock = std::chrono::steady_clock;
+        using time_point = clock::time_point;
+
         bool is_running();
         std::optional<message> try_pop_message();
 
         virtual void on_receive(message& msg) = 0;
         virtual void on_notify();
+        virtual void on_start();
         virtual void on_stop();
+
+        virtual std::optional<time_point> next_wakeup_time() const;
+        virtual void on_timer();
 
     public:
         actor() = default;

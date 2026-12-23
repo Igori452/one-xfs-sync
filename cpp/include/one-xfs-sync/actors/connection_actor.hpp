@@ -73,12 +73,12 @@ class connection_actor : public supervised_actor
 template<connection_core_case Core>
 template<typename... Args>
 connection_actor<Core>::connection_actor(listen_ports ports, actor_ref_t orchestrator, Args&&... args)
-    :   supervised_actor(std::move(orchestrator)),
-        net_loop_(net_loop_create(), &net_loop_destroy),
-        net_dispatcher_(net_loop_.get()),
-        connection_core_(std::forward<Args>(args)...),
-        listen_client_fd_(net_loop_create_listen_socket(net_loop_.get(), ports.client_port)), 
-        listen_worker_fd_(net_loop_create_listen_socket(net_loop_.get(), ports.worker_port))
+    try :   supervised_actor(std::move(orchestrator)),
+            net_loop_(net_loop_create(), &net_loop_destroy),
+            net_dispatcher_(net_loop_.get()),
+            connection_core_(std::forward<Args>(args)...),
+            listen_client_fd_(net_loop_create_listen_socket(net_loop_.get(), ports.client_port)), 
+            listen_worker_fd_(net_loop_create_listen_socket(net_loop_.get(), ports.worker_port))
 {
     try {
         init();
@@ -91,6 +91,14 @@ connection_actor<Core>::connection_actor(listen_ports ports, actor_ref_t orchest
         throw;
     }
 }
+catch (const std::invalid_argument& e)
+{
+    throw std::invalid_argument(std::string("connection_actor: ") + e.what());
+}
+catch (const std::exception& e)
+{
+    throw std::runtime_error(std::string("connection_actor: ") + e.what());
+}
 
 template<connection_core_case Core>
 void connection_actor<Core>::run_loop()
@@ -99,6 +107,10 @@ void connection_actor<Core>::run_loop()
     while(true)
     {   
         int evs = net_loop_wait(net_loop_.get(), events, NET_EVENTS_SIZE, -1);
+        if (evs < 0)
+        {
+            break;
+        }
 
         if (!is_running()) break;
         
@@ -121,6 +133,7 @@ void connection_actor<Core>::run_loop()
             });
         }
     }
+    on_cleanup();
 }
 
 template<connection_core_case Core>
@@ -239,22 +252,22 @@ void connection_actor<Core>::init() const
 {
     if (!orchestrator_)
     {
-        throw std::invalid_argument("Orchestrator actor reference cannot be null");
+        throw std::invalid_argument("connection_actor: orchestrator actor reference cannot be null");
     }
 
     if (!net_loop_)
     {
-        throw std::runtime_error("Failed to create net_loop_t");
+        throw std::runtime_error("connection_actor: failed to create net_loop_t");
     }
 
     if (listen_client_fd_.get() < 0) 
     {
-        throw std::runtime_error("Failed to register listen_client_fd");
+        throw std::runtime_error("connection_actor: failed to register listen_client_fd");
     }
 
     if (listen_worker_fd_.get() < 0)
     {
-        throw std::runtime_error("Failed to register listen_worker_fd");
+        throw std::runtime_error("connection_actor: failed to register listen_worker_fd");
     }
 }
 

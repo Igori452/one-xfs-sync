@@ -2,19 +2,42 @@
 
 void actor::run_loop() 
 {
+    on_start();
+
+    std::unique_lock lock(mutex_);
+    auto cond_wait {[this](){ return !mailbox_.empty() || !running_; }};
+
     while(true)
     {
-        message msg;
+        auto wakeup {next_wakeup_time()};
+
+        if (wakeup.has_value())
         {
-            std::unique_lock lock(mutex_);
-            cv_.wait(lock, [this] {
-                return !mailbox_.empty() || !running_;
-            });
-            if (!running_ || mailbox_.empty()) return;
-            msg = std::move(mailbox_.front());
-            mailbox_.pop();
+            cv_.wait_until(lock, *wakeup, cond_wait);
         }
-        on_receive(msg);
+        else 
+        {
+            cv_.wait(lock, cond_wait);
+        }
+
+        if (!running_) return;
+
+        while(!mailbox_.empty())
+        {
+            message msg {std::move(mailbox_.front())};
+            mailbox_.pop();
+        
+            lock.unlock();
+            on_receive(msg);
+            lock.lock();
+        }
+
+        if (auto current_wakeup {next_wakeup_time()}; clock::now() >= *current_wakeup)
+        {
+            lock.unlock();
+            on_timer();
+            lock.lock();
+        }
     }
 }
 
@@ -25,10 +48,19 @@ void actor::on_notify()
     cv_.notify_one();
 }
 
+void actor::on_start() {}
+
 void actor::on_stop() 
 {
     cv_.notify_all();
 }
+
+std::optional<actor::time_point> actor::next_wakeup_time() const
+{
+    return std::nullopt;
+}
+
+void actor::on_timer() {}
 
 void actor::send(message msg) 
 {
@@ -46,7 +78,6 @@ void actor::start()
     if (running_) return;
     running_ = true;
     thread_ = std::jthread([this] { run_loop(); });
-    
 }
 
 void actor::stop() 

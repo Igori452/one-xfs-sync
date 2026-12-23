@@ -51,7 +51,7 @@ class connection_actor : public supervised_actor
         void init() const;
 
     protected:
-        void on_receive(message& msg) override;
+        void on_receive(message&) override;
         void on_notify() override;
         void on_stop() override;
 
@@ -259,7 +259,7 @@ void connection_actor<Core>::init() const
 }
 
 template<connection_core_case Core>
-void connection_actor<Core>::on_receive(const message&) {}
+void connection_actor<Core>::on_receive(message&) {}
 
 template<connection_core_case Core>
 void connection_actor<Core>::on_notify() 

@@ -14,7 +14,7 @@ using namespace std::chrono_literals;
 class dummy_orchestrator : public actor 
 {
     protected:
-        void on_receive(const message&) override {}
+        void on_receive(message&) override {}
 };
 
 // Контекст spy

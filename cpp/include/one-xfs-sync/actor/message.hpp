@@ -93,5 +93,5 @@ using message = std::variant<
 template <typename... Ts>
 struct overloaded : Ts...
 {
-    using Ts::opearator()...;
+    using Ts::operator()...;
 };

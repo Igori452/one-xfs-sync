@@ -26,8 +26,8 @@ concept connection_core_case = requires(T core, unique_fd ufd, int fd, fd_type t
 
 struct listen_ports 
 {
-    uint16_t client_port;
-    uint16_t worker_port;
+    uint16_t client_port {0};
+    uint16_t worker_port {0};
 };
 
 template <connection_core_case Core = connection_core>
@@ -44,7 +44,7 @@ class connection_actor : public supervised_actor
 
         unique_fd listen_client_fd_ {-1};
         unique_fd listen_worker_fd_ {-1};
-        listen_ports ports_cfg_ {};
+        std::atomic<listen_ports> ports_cfg_ {};
 
         void run_loop() override;
         void handle_net_event(net_event_t event);
@@ -64,8 +64,7 @@ class connection_actor : public supervised_actor
         template<typename... Args>
         explicit connection_actor(listen_ports ports, actor_ref_t orchestrator, Args&&... args);
 
-        const Core& core() const noexcept;
-        const listen_ports& active_ports() const noexcept;
+        listen_ports active_ports() const noexcept;
 
         ~connection_actor() override;
 };
@@ -82,8 +81,13 @@ connection_actor<Core>::connection_actor(listen_ports ports, actor_ref_t orchest
 {
     try {
         init();
-        ports_cfg_.client_port = get_local_port(listen_client_fd_.get());
-        ports_cfg_.worker_port = get_local_port(listen_worker_fd_.get());
+        ports_cfg_.store(
+            listen_ports{
+                get_local_port(listen_client_fd_.get()),
+                get_local_port(listen_worker_fd_.get())
+            },
+            std::memory_order_release
+        );
     }
     catch(...)
     {
@@ -307,27 +311,28 @@ void connection_actor<Core>::on_init()
         net_loop_.reset(net_loop_create());
         net_dispatcher_ = net_dispatcher(net_loop_.get());
     }
-    listen_client_fd_.reset(net_loop_create_listen_socket(net_loop_.get(), ports_cfg_.client_port));
-    listen_worker_fd_.reset(net_loop_create_listen_socket(net_loop_.get(), ports_cfg_.worker_port));
+    listen_ports current = ports_cfg_.load(std::memory_order_acquire);
+    listen_client_fd_.reset(net_loop_create_listen_socket(net_loop_.get(), current.client_port));
+    listen_worker_fd_.reset(net_loop_create_listen_socket(net_loop_.get(), current.worker_port));
 
     init();
 
-    if (ports_cfg_.client_port == 0)
+    listen_ports actual_ports {current};
+    if (current.client_port == 0)
     {
-        ports_cfg_.client_port = get_local_port(listen_client_fd_.get());
+        actual_ports.client_port = get_local_port(listen_client_fd_.get());
     }
 
-    if (ports_cfg_.worker_port == 0)
+    if (current.worker_port == 0)
     {
-        ports_cfg_.worker_port = get_local_port(listen_worker_fd_.get());
+        actual_ports.worker_port = get_local_port(listen_worker_fd_.get());
     }
+
+    ports_cfg_.store(actual_ports, std::memory_order_release);
 }
 
 template<connection_core_case Core>
-const Core& connection_actor<Core>::core() const noexcept { return connection_core_; }
-
-template<connection_core_case Core>
-const listen_ports& connection_actor<Core>::active_ports() const noexcept { return ports_cfg_; }
+listen_ports connection_actor<Core>::active_ports() const noexcept { return ports_cfg_.load(std::memory_order_acquire); }
 
 template<connection_core_case Core>
 connection_actor<Core>::~connection_actor()

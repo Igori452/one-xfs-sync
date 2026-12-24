@@ -35,6 +35,7 @@ class actor : public std::enable_shared_from_this<actor>
 
         virtual std::optional<time_point> next_wakeup_time() const;
         virtual void on_timer();
+        virtual time_point now() const;
 
     public:
         actor() = default;

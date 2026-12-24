@@ -32,7 +32,7 @@ void actor::run_loop()
             lock.lock();
         }
 
-        if (auto current_wakeup {next_wakeup_time()}; clock::now() >= *current_wakeup)
+        if (auto current_wakeup {next_wakeup_time()}; now() >= *current_wakeup)
         {
             lock.unlock();
             on_timer();
@@ -61,6 +61,8 @@ std::optional<actor::time_point> actor::next_wakeup_time() const
 }
 
 void actor::on_timer() {}
+
+actor::time_point actor::now() const { return clock::now(); }
 
 void actor::send(message msg) 
 {

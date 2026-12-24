@@ -1,37 +1,32 @@
 #pragma once
 
 #include "one-xfs-sync/actor/actor.hpp"
+#include "one-xfs-sync/core/orchestrator_core.hpp"
 
-#include <functional>
+template<typename T>
+concept orchestrator_core_case = requires(T core, const actor_ref_t peer, const sys_pong& pong, const sys_actor_ready& ready, std::string_view err)
+{
+    { core.set_self(peer) } noexcept;
+    { core.handle_all_ping() };
+    { core.handle_pong(pong) };
+    { core.handle_restart(peer) };
+    { core.handle_actor_ready(ready) };
+    { core.handle_timer() };
+    { core.shutdown(err) } noexcept;
+    { core.add_peer(peer) };
+};
 
+template<orchestrator_core_case Core = orchestrator_core>
 class orchestrator_actor : public actor 
 {
     private:
-        using callback_t = std::function<void(std::string_view)>;
-        callback_t on_fatal_callback_;
+        std::chrono::milliseconds ping_interval_;
+        time_point next_ping_;
 
-        static constexpr auto ping_interval_ {std::chrono::seconds(5)};
-        time_point next_ping_ {clock::now() + ping_interval_};
-
-        enum class peer_state
-        {
-            IDLE,             // Штатная работа, пора слать пинг
-            WAITING_PONG,     // Пинг отправлен, ждём ответ
-            WAITING_RESTART   // Отправлен sys_restart, ждём sys_actor_ready
-        };
-
-        struct peer_info 
-        {
-            peer_state state {peer_state::IDLE};
-            std::size_t ticks_in_state {0};
-            std::size_t last_seq {0};
-        };
-
-        std::map<actor_ref_t, peer_info> actor_peers_;
+        Core orchestrator_core_;
 
         template<typename Func>
         void safe_execute(Func&& func) noexcept;
-        void shutdown(std::string_view err) noexcept;
 
     protected:
         void on_receive(message& msg) override;
@@ -41,7 +36,11 @@ class orchestrator_actor : public actor
 
     public:
         orchestrator_actor() = delete;
-        explicit orchestrator_actor(std::initializer_list<actor_ref_t> refs, callback_t callback);
+
+        template<typename... Args>
+        explicit orchestrator_actor(std::chrono::milliseconds ping_interval, Args&&... args);
+        
+        void add_peer(actor_ref_t peer);
 };
 
 class supervised_actor : public actor 
@@ -68,8 +67,22 @@ class supervised_actor : public actor
         explicit supervised_actor(actor_ref_t orchestrator);
 };
 
+template<orchestrator_core_case Core>
+template<typename... Args>
+orchestrator_actor<Core>::orchestrator_actor(std::chrono::milliseconds ping_interval, Args&&... args)
+try : ping_interval_(ping_interval), next_ping_(now() + ping_interval_), orchestrator_core_(std::forward<Args>(args)...) {}
+catch (const std::invalid_argument& e)
+{
+    throw std::invalid_argument(std::string("orchestrator_actor: ") + e.what());
+}
+catch (const std::exception& e)
+{
+    throw std::runtime_error(std::string("orchestrator_actor: ") + e.what());
+}
+
+template<orchestrator_core_case Core>
 template<typename Func>
-void orchestrator_actor::safe_execute(Func&& func) noexcept
+void orchestrator_actor<Core>::safe_execute(Func&& func) noexcept
 {
     try
     {
@@ -77,12 +90,57 @@ void orchestrator_actor::safe_execute(Func&& func) noexcept
     }
     catch (const std::exception& e) 
     {
-        shutdown(std::string("orchestrator_actor: ") + e.what());
+        orchestrator_core_.shutdown(std::string("orchestrator_actor: ") + e.what());
     }
     catch (...) 
     {
-        shutdown("orchestrator_actor: unknown fatal exception in orchestrator");
+        orchestrator_core_.shutdown("orchestrator_actor: unknown fatal exception in orchestrator");
     }
+}
+
+template<orchestrator_core_case Core>
+void orchestrator_actor<Core>::on_receive(message& msg) 
+{
+    safe_execute([this, &msg](){
+        std::visit(overloaded{
+            [this](sys_pong& msg)           { orchestrator_core_.handle_pong(msg); },
+            [this](sys_actor_ready& msg)    { orchestrator_core_.handle_actor_ready(msg); },
+            [this](sys_actor_failed& msg)   { orchestrator_core_.handle_restart(msg.sender); },
+            [this](msg_connection_actor_session_ready& msg) { /*TODO*/ },
+            [](const auto&) {}
+        }, msg);
+    });
+}
+
+template<orchestrator_core_case Core>
+void orchestrator_actor<Core>::on_start()
+{
+    safe_execute([this](){
+        orchestrator_core_.set_self(shared_from_this());
+        orchestrator_core_.handle_all_ping();
+        next_ping_ = now() + ping_interval_;
+    });
+}
+
+template<orchestrator_core_case Core>
+std::optional<actor::time_point> orchestrator_actor<Core>::next_wakeup_time() const 
+{
+    return next_ping_;
+}
+
+template<orchestrator_core_case Core>
+void orchestrator_actor<Core>::on_timer()
+{
+    safe_execute([this](){
+        orchestrator_core_.handle_timer();
+        next_ping_ = now() + ping_interval_;
+    });
+}
+
+template<orchestrator_core_case Core>
+void orchestrator_actor<Core>::add_peer(actor_ref_t peer)
+{
+    orchestrator_core_.add_peer(std::move(peer));
 }
 
 template <typename Func>

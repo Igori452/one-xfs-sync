@@ -16,6 +16,7 @@ add_library(${PROJECT_NAME} STATIC
     src/actor/actor.cpp
 
     src/core/connection_core.cpp
+    src/core/orchestrator_core.cpp
     
     src/actors/orchestrator_actor.cpp
 )

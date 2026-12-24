@@ -10,15 +10,34 @@ jobs:
   build-and-test:
     runs-on: ubuntu-latest
 
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Debug (Repeat x10)
+            cxx_flags: ""
+            repeat_opt: "--repeat until-fail:10"
+          - name: ThreadSanitizer
+            cxx_flags: "-fsanitize=thread -g -O1 -fno-omit-frame-pointer"
+            repeat_opt: "--repeat until-fail:3"
+
+    name: ${{ matrix.name }}
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Configure
-        run: cmake -B build -DCMAKE_BUILD_TYPE=Debug
+        run: >
+          cmake -B build
+          -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_CXX_FLAGS="${{ matrix.cxx_flags }}"
+          -DCMAKE_EXE_LINKER_FLAGS="${{ matrix.cxx_flags }}"
 
       - name: Build
         run: cmake --build build -j$(nproc)
 
       - name: Test
-        run: ctest --test-dir build --output-on-failure
+        env:
+          TSAN_OPTIONS: "halt_on_error=1 second_deadlock_stack=1"
+        run: ctest --test-dir build --output-on-failure ${{ matrix.repeat_opt }}

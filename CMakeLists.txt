@@ -48,10 +48,21 @@ target_compile_options(connection_core_tests PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME ConnectionCoreTests COMMAND connection_core_tests)
 
 
+add_executable(orchestrator_core_tests tests/unit/orchestrator_core_tests.cpp)
+target_link_libraries(orchestrator_core_tests PRIVATE cpp_layer)
+target_compile_options(orchestrator_core_tests PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME OrchestratorCoreTests COMMAND orchestrator_core_tests)
+
+
 add_executable(connection_actor_tests tests/unit/connection_actor_tests.cpp)
 target_link_libraries(connection_actor_tests PRIVATE cpp_layer)
 target_compile_options(connection_actor_tests PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME ConnectionActorTests COMMAND connection_actor_tests)
+
+add_executable(orchestrator_actor_tests tests/unit/orchestrator_actor_tests.cpp)
+target_link_libraries(orchestrator_actor_tests PRIVATE cpp_layer)
+target_compile_options(orchestrator_actor_tests PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME OrchestratorActorTests COMMAND orchestrator_actor_tests)
 
 
 add_executable(connection_actor_with_core_tests tests/integration/connection_actor_with_core_tests.cpp)

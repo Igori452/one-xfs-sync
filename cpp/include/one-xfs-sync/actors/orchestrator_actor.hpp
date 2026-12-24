@@ -41,6 +41,7 @@ class orchestrator_actor : public actor
         explicit orchestrator_actor(std::chrono::milliseconds ping_interval, Args&&... args);
         
         void add_peer(actor_ref_t peer);
+        ~orchestrator_actor() override;
 };
 
 class supervised_actor : public actor 
@@ -142,6 +143,9 @@ void orchestrator_actor<Core>::add_peer(actor_ref_t peer)
 {
     orchestrator_core_.add_peer(std::move(peer));
 }
+
+template<orchestrator_core_case Core>
+orchestrator_actor<Core>::~orchestrator_actor() { stop(); }
 
 template <typename Func>
 void supervised_actor::safe_execute(Func&& func) noexcept

@@ -273,19 +273,21 @@ void test_disconnect_and_garbage_isolation()
 
     // Нарушитель 2: начинает сессию на 2 воркера, подключает 1 и обрывается
     sim_socket wrk_orphan {ports.worker_port};
-    {
-        sim_socket drop_client {ports.client_port};
-        auto drop_req {drop_client.recv_msg()};
-        drop_client.send_msg(net_codec::net_message_t::ALLOC_THREADS_RESP, drop_req.session_id_, 2);
-        wrk_orphan.send_msg(net_codec::net_message_t::REGISTER_WORKER, drop_req.session_id_);
-    }
+    sim_socket drop_client {ports.client_port};
+    auto drop_req {drop_client.recv_msg()};
+    drop_client.send_msg(net_codec::net_message_t::ALLOC_THREADS_RESP, drop_req.session_id_, 2);
+    wrk_orphan.send_msg(net_codec::net_message_t::REGISTER_WORKER, drop_req.session_id_);
+
+    // Инициируем обрыв соединения (отправляем FIN), не освобождая fd до конца теста
+    ::shutdown(drop_client.fd.get(), SHUT_RDWR);
+
     // Привязанный воркер должен быть автоматически закрыт сервером при разрыве клиента
     wrk_orphan.expect_closed_by_server();
 
     // В оркестратор не должно попасть ни одной мусорной сессии
     assert(!orch->pop_session(50ms).has_value());
 
-    // Нормальный клиент после всех аварий работает штатно
+    // Нормальный клиент после всех аварий работает штатно (получит свежий fd)
     sim_socket good_client {ports.client_port};
     auto good_req {good_client.recv_msg()};
     good_client.send_msg(net_codec::net_message_t::ALLOC_THREADS_RESP, good_req.session_id_, 1);

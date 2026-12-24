@@ -13,9 +13,6 @@ void orchestrator_core::set_self(actor_ref_t self) noexcept { self_ = std::move(
 
 void orchestrator_core::shutdown(std::string_view err) noexcept
 {
-    if (self_ == nullptr) return;
-
-    try { self_->stop(); } catch(...) {}
     try { on_fatal_callback_(std::string(err)); } catch(...) {}
 }
 

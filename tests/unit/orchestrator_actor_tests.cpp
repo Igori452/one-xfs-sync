@@ -10,13 +10,6 @@ namespace
 
 using namespace std::chrono_literals;
 
-// Обёртка для доступа к protected-методу is_running() в тесте
-class testable_orchestrator : public orchestrator_actor<> {
-public:
-    using orchestrator_actor<>::orchestrator_actor;
-    using actor::is_running;
-};
-
 // Управляемый подопечный актор для проверки оркестратора
 class mock_peer_actor : public supervised_actor {
 public:
@@ -83,7 +76,7 @@ void test_orchestrator_actor() {
             try { fatal_promise.set_value(std::string(err)); } catch (...) {}
         };
 
-        auto orch = std::make_shared<testable_orchestrator>(20ms, fatal_cb);
+        auto orch = std::make_shared<orchestrator_actor<>>(20ms, fatal_cb);
         auto peer = std::make_shared<mock_peer_actor>(orch);
         orch->add_peer(peer);
 
@@ -115,7 +108,7 @@ void test_orchestrator_actor() {
             try { fatal_promise.set_value(std::string(err)); } catch (...) {}
         };
 
-        auto orch = std::make_shared<testable_orchestrator>(20ms, fatal_cb);
+        auto orch = std::make_shared<orchestrator_actor<>>(20ms, fatal_cb);
         auto peer = std::make_shared<mock_peer_actor>(orch);
         orch->add_peer(peer);
 
@@ -126,8 +119,8 @@ void test_orchestrator_actor() {
         // Роняем пир -> он не ответит на sys_restart -> через ~40-60 мс оркестратор вызовет shutdown
         peer->trigger_crash();
         assert(fatal_fut.wait_for(500ms) == std::future_status::ready);
-        assert(!orch->is_running());
 
+        orch->stop();
         peer->stop();
     }
 }

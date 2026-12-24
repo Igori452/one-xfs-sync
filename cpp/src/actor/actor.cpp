@@ -32,7 +32,7 @@ void actor::run_loop()
             lock.lock();
         }
 
-        if (auto current_wakeup {next_wakeup_time()}; now() >= *current_wakeup)
+        if (auto current_wakeup {next_wakeup_time()}; current_wakeup.has_value() && now() >= *current_wakeup)
         {
             lock.unlock();
             on_timer();

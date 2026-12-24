@@ -177,6 +177,7 @@ void test_orchestrator_core() {
 
     // Провал восстановления после рестарта -> вызов shutdown (остановка self)
     {
+        self->stop();
         self = std::make_shared<dummy_actor>();
         self->start();
         fatal_called = false;

@@ -278,7 +278,7 @@ void test_disconnect_and_garbage_isolation()
     drop_client.send_msg(net_codec::net_message_t::ALLOC_THREADS_RESP, drop_req.session_id_, 2);
     wrk_orphan.send_msg(net_codec::net_message_t::REGISTER_WORKER, drop_req.session_id_);
 
-    // Инициируем обрыв соединения (отправляем FIN), не освобождая fd до конца теста
+    // Инициируем обрыв соединения (отправляем FIN), не освобождая fd клиента до конца теста
     ::shutdown(drop_client.fd.get(), SHUT_RDWR);
 
     // Привязанный воркер должен быть автоматически закрыт сервером при разрыве клиента
@@ -287,7 +287,11 @@ void test_disconnect_and_garbage_isolation()
     // В оркестратор не должно попасть ни одной мусорной сессии
     assert(!orch->pop_session(50ms).has_value());
 
-    // Нормальный клиент после всех аварий работает штатно (получит свежий fd)
+    unique_fd guard1{::dup(0)};
+    unique_fd guard2{::dup(0)};
+    unique_fd guard3{::dup(0)};
+
+    // Нормальный клиент после всех аварий работает штатно
     sim_socket good_client {ports.client_port};
     auto good_req {good_client.recv_msg()};
     good_client.send_msg(net_codec::net_message_t::ALLOC_THREADS_RESP, good_req.session_id_, 1);

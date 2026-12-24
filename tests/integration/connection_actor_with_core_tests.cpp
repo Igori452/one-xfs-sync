@@ -264,21 +264,26 @@ void test_disconnect_and_garbage_isolation()
     conn->start();
     auto ports {conn->active_ports()};
 
+    // Открываем все сокеты заранее, чтобы каждому достался уникальный fd
+    // и не происходило переиспользование закрытых дескрипторов во время работы epoll-потока
+    sim_socket bad_client  {ports.client_port};
+    sim_socket wrk_orphan  {ports.worker_port};
+    sim_socket drop_client {ports.client_port};
+    sim_socket good_client {ports.client_port};
+    sim_socket good_worker {ports.worker_port};
+
     // Нарушитель 1: шлёт мусор вместо ALLOC_THREADS_RESP
-    sim_socket bad_client {ports.client_port};
     (void)bad_client.recv_msg();
     const uint8_t garbage[] = {0xDE, 0xAD, 0xBE, 0xEF};
     assert(::send(bad_client.fd.get(), garbage, sizeof(garbage), 0) == sizeof(garbage));
     bad_client.expect_closed_by_server(); // Сервер должен закрыть его сокет
 
     // Нарушитель 2: начинает сессию на 2 воркера, подключает 1 и обрывается
-    sim_socket wrk_orphan {ports.worker_port};
-    sim_socket drop_client {ports.client_port};
     auto drop_req {drop_client.recv_msg()};
     drop_client.send_msg(net_codec::net_message_t::ALLOC_THREADS_RESP, drop_req.session_id_, 2);
     wrk_orphan.send_msg(net_codec::net_message_t::REGISTER_WORKER, drop_req.session_id_);
 
-    // Инициируем обрыв соединения (отправляем FIN), не освобождая fd клиента до конца теста
+    // Отправляем FIN (обрыв соединения), сохраняя дескриптор занятым до конца теста
     ::shutdown(drop_client.fd.get(), SHUT_RDWR);
 
     // Привязанный воркер должен быть автоматически закрыт сервером при разрыве клиента
@@ -287,16 +292,9 @@ void test_disconnect_and_garbage_isolation()
     // В оркестратор не должно попасть ни одной мусорной сессии
     assert(!orch->pop_session(50ms).has_value());
 
-    unique_fd guard1{::dup(0)};
-    unique_fd guard2{::dup(0)};
-    unique_fd guard3{::dup(0)};
-
     // Нормальный клиент после всех аварий работает штатно
-    sim_socket good_client {ports.client_port};
     auto good_req {good_client.recv_msg()};
     good_client.send_msg(net_codec::net_message_t::ALLOC_THREADS_RESP, good_req.session_id_, 1);
-
-    sim_socket good_worker {ports.worker_port};
     good_worker.send_msg(net_codec::net_message_t::REGISTER_WORKER, good_req.session_id_);
 
     assert(good_client.recv_msg().net_message_t_ == net_codec::net_message_t::OK);
@@ -371,8 +369,10 @@ void test_workers_arrive_before_client_resp()
 
     // Теперь клиент присылает ALLOC_THREADS_RESP на 2 потока, а ждавшие воркеры регистрируются
     client.send_msg(net_codec::net_message_t::ALLOC_THREADS_RESP, req.session_id_, 2);
+    std::this_thread::sleep_for(10ms); // Даём epoll сервера гарантированно обработать ответ клиента раньше воркеров
     early_w1.send_msg(net_codec::net_message_t::REGISTER_WORKER, req.session_id_);
     early_w2.send_msg(net_codec::net_message_t::REGISTER_WORKER, req.session_id_);
+
 
     assert(client.recv_msg().net_message_t_ == net_codec::net_message_t::OK);
 

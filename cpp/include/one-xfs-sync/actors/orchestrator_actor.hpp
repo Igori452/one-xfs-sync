@@ -107,6 +107,7 @@ void orchestrator_actor<Core>::on_receive(message& msg)
             [this](sys_pong& msg)           { orchestrator_core_.handle_pong(msg); },
             [this](sys_actor_ready& msg)    { orchestrator_core_.handle_actor_ready(msg); },
             [this](sys_actor_failed& msg)   { orchestrator_core_.handle_restart(msg.sender); },
+            [this](sys_add_peer& msg)       { orchestrator_core_.add_peer(msg.new_peer); },
             [this](msg_connection_actor_session_ready& msg) { /*TODO*/ },
             [](const auto&) {}
         }, msg);
@@ -141,7 +142,14 @@ void orchestrator_actor<Core>::on_timer()
 template<orchestrator_core_case Core>
 void orchestrator_actor<Core>::add_peer(actor_ref_t peer)
 {
-    orchestrator_core_.add_peer(std::move(peer));
+    if (!peer) return;
+    if (!is_running())
+    {
+        orchestrator_core_.add_peer(std::move(peer));
+        return;
+    }
+
+    send(message{sys_add_peer{std::move(peer)}});
 }
 
 template<orchestrator_core_case Core>

@@ -66,6 +66,11 @@ struct sys_actor_failed
     std::string reason; ///< Диагностическое описание причины сбоя (текст исключения).
 };
 
+struct sys_add_peer 
+{
+    actor_ref_t new_peer;
+};
+
 /**
  * @brief Доменное событие сетевого коннектора о полной сборке клиентской сессии.
  *
@@ -87,7 +92,8 @@ using message = std::variant<
     sys_pong,
     sys_actor_ready,
     sys_actor_failed,
-    msg_connection_actor_session_ready
+    msg_connection_actor_session_ready,
+    sys_add_peer
 >;
 
 template <typename... Ts>

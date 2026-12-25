@@ -69,3 +69,9 @@ add_executable(connection_actor_with_core_tests tests/integration/connection_act
 target_link_libraries(connection_actor_with_core_tests PRIVATE cpp_layer)
 target_compile_options(connection_actor_with_core_tests PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME ConnectionActorWithCoreTests COMMAND connection_actor_with_core_tests)
+
+
+add_executable(connection_actor_resilience_tests tests/integration/connection_actor_resilience_tests.cpp)
+target_link_libraries(connection_actor_resilience_tests PRIVATE cpp_layer)
+target_compile_options(connection_actor_resilience_tests PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME ConnectionActorResilienceTests COMMAND connection_actor_resilience_tests)

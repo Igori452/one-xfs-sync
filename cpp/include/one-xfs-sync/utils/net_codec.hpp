@@ -26,23 +26,26 @@ class net_codec
         {
             net_message_t type;
             uint64_t session_id;
-            uint16_t payload_size;
-            payload_t payload;
+            uint16_t payload_size {0};
+            payload_t payload {std::monostate{}};
         };
 
     private:
         static constexpr std::size_t HEADER_SIZE = sizeof(net_message_t) + sizeof(uint64_t) + sizeof(uint16_t); // 11 байт
         static constexpr std::size_t MAX_PATH_LEN = 4096;
 
-        static net_message make_net_message(net_message_t type_, uint64_t session_id_, payload_t payload_);
+        static std::optional<uint16_t> get_payload_size(net_message_t type_, const payload_t& payload_);
+        static std::optional<net_message> make_net_message(net_message_t type_, uint64_t session_id_, payload_t payload_);
 
     public:
         net_codec() = delete;
 
         static std::optional<net_message> make_empty_msg(net_message_t type, uint64_t session_id);
         static std::optional<net_message> make_threads_msg(net_message_t type, uint64_t session_id, uint16_t thread_count);
-        static std::optional<net_message> make_path_req(uint64_t session_id, std::string path);
+        static std::optional<net_message> make_path_req(uint64_t session_id, std::string_view path);
 
         static std::optional<std::vector<uint8_t>> encode(const net_message& msg);
         static std::optional<net_message> decode(std::span<const uint8_t> data);
+        static std::optional<std::size_t> get_full_msg_size(const net_message& msg);
+        static std::size_t get_header_size() noexcept;
 };

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "one-xfs-sync/actor/message.hpp"
+#include "one-xfs-sync/epoll_manager/epoll_manager.h"
 
 #include <thread>
 #include <memory>

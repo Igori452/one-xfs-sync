@@ -58,3 +58,66 @@ bool supervised_actor::handle_system_message(const message& msg) noexcept
     
     return false;
 }
+
+net_actor::net_actor(actor_ref_t orchestrator) 
+:   supervised_actor(std::move(orchestrator)),
+    net_loop_(net_loop_create(), &net_loop_destroy)
+{
+    if (!net_loop_)
+    {
+        throw std::runtime_error("failed to create net_loop_t");
+    }
+}
+
+net_loop* net_actor::net_loop_get() const noexcept
+{
+    return net_loop_.get();
+}
+
+void net_actor::run_loop()
+{
+    net_event_t events[NET_EVENTS_SIZE];
+    while(true)
+    {   
+        int evs = net_loop_wait(net_loop_.get(), events, NET_EVENTS_SIZE, -1);
+        if (evs < 0)
+        {
+            break;
+        }
+
+        if (!is_running()) break;
+        
+        while(auto msg = try_pop_message())
+        {
+            if (!is_running()) break;
+            if (handle_system_message(*msg)) continue;
+
+            safe_execute([this, &msg](){ on_receive(*msg); });
+        }
+
+        if (state_ == state_t::RUNNING)
+        {
+            safe_execute([this, &events, evs](){
+                for (int i {0}; i < evs; ++i)
+                {
+                    if (!is_running() || state_ != state_t::RUNNING) break;
+                    handle_net_event(events[i]);
+                }
+            });
+        }
+    }
+    on_cleanup();
+}
+
+void net_actor::on_notify() 
+{
+    if (net_loop_)
+    {
+        net_loop_wakeup(net_loop_.get());
+    }
+}
+
+void net_actor::on_stop() 
+{
+    on_notify();
+}

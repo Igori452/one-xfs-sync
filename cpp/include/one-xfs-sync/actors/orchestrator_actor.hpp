@@ -68,6 +68,28 @@ class supervised_actor : public actor
         explicit supervised_actor(actor_ref_t orchestrator);
 };
 
+class net_actor : public supervised_actor 
+{
+    private:
+        static constexpr std::size_t NET_EVENTS_SIZE {64};
+        using net_loop_ptr = std::unique_ptr<net_loop_t, decltype(&net_loop_destroy)>;
+
+        net_loop_ptr net_loop_ {nullptr, &net_loop_destroy};
+
+        virtual void handle_net_event(net_event_t event) = 0;
+
+    protected:
+        net_loop* net_loop_get() const noexcept;
+
+        void run_loop() override;
+        void on_notify() override;
+        void on_stop() override;
+
+    public:
+        net_actor() = delete;
+        net_actor(actor_ref_t orchestrator);
+};
+
 template<orchestrator_core_case Core>
 template<typename... Args>
 orchestrator_actor<Core>::orchestrator_actor(std::chrono::milliseconds ping_interval, Args&&... args)

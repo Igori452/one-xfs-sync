@@ -31,14 +31,9 @@ struct listen_ports
 };
 
 template <connection_core_case Core = connection_core>
-class connection_actor : public supervised_actor
+class connection_actor : public net_actor
 {
     private:
-
-        static constexpr std::size_t NET_EVENTS_SIZE {64};
-        using net_loop_ptr = std::unique_ptr<net_loop_t, decltype(&net_loop_destroy)>;
-
-        net_loop_ptr net_loop_ {nullptr, &net_loop_destroy};
         net_dispatcher net_dispatcher_;
         Core connection_core_;
 
@@ -46,14 +41,11 @@ class connection_actor : public supervised_actor
         unique_fd listen_worker_fd_ {-1};
         std::atomic<listen_ports> ports_cfg_ {};
 
-        void run_loop() override;
-        void handle_net_event(net_event_t event);
+        void handle_net_event(net_event_t event) override;
         void init() const;
 
     protected:
         void on_receive(message&) override;
-        void on_notify() override;
-        void on_stop() override;
 
         void on_cleanup() noexcept override;
         void on_init() override;
@@ -72,12 +64,11 @@ class connection_actor : public supervised_actor
 template<connection_core_case Core>
 template<typename... Args>
 connection_actor<Core>::connection_actor(listen_ports ports, actor_ref_t orchestrator, Args&&... args)
-    try :   supervised_actor(std::move(orchestrator)),
-            net_loop_(net_loop_create(), &net_loop_destroy),
-            net_dispatcher_(net_loop_.get()),
+    try :   net_actor(std::move(orchestrator)),
+            net_dispatcher_(net_loop_get()),
             connection_core_(std::forward<Args>(args)...),
-            listen_client_fd_(net_loop_create_listen_socket(net_loop_.get(), ports.client_port)), 
-            listen_worker_fd_(net_loop_create_listen_socket(net_loop_.get(), ports.worker_port))
+            listen_client_fd_(net_loop_create_listen_socket(net_loop_get(), ports.client_port)), 
+            listen_worker_fd_(net_loop_create_listen_socket(net_loop_get(), ports.worker_port))
 {
     try {
         init();
@@ -105,42 +96,6 @@ catch (const std::exception& e)
 }
 
 template<connection_core_case Core>
-void connection_actor<Core>::run_loop()
-{
-    net_event_t events[NET_EVENTS_SIZE];
-    while(true)
-    {   
-        int evs = net_loop_wait(net_loop_.get(), events, NET_EVENTS_SIZE, -1);
-        if (evs < 0)
-        {
-            break;
-        }
-
-        if (!is_running()) break;
-        
-        while(auto msg = try_pop_message())
-        {
-            if (!is_running()) break;
-            if (handle_system_message(*msg)) continue;
-
-            safe_execute([this, &msg](){ on_receive(*msg); });
-        }
-
-        if (state_ == state_t::RUNNING)
-        {
-            safe_execute([this, &events, evs](){
-                for (int i {0}; i < evs; ++i)
-                {
-                    if (!is_running() || state_ != state_t::RUNNING) break;
-                    handle_net_event(events[i]);
-                }
-            });
-        }
-    }
-    on_cleanup();
-}
-
-template<connection_core_case Core>
 void connection_actor<Core>::handle_net_event(net_event_t event)
 {
     auto clear_fd {[this](int fd) {
@@ -160,7 +115,7 @@ void connection_actor<Core>::handle_net_event(net_event_t event)
             {
                 while (true)
                 {
-                    unique_fd client_fd {net_loop_accept(net_loop_.get(), listen_client_fd_.get())};
+                    unique_fd client_fd {net_loop_accept(net_loop_get(), listen_client_fd_.get())};
                     if (client_fd.get() < 0) break;
 
                     if (auto rep = connection_core_.on_new_connection(std::move(client_fd), fd_type::CLIENT_FD))
@@ -176,7 +131,7 @@ void connection_actor<Core>::handle_net_event(net_event_t event)
             {
                 while(true)
                 {
-                    unique_fd worker_fd {net_loop_accept(net_loop_.get(), listen_worker_fd_.get())};
+                    unique_fd worker_fd {net_loop_accept(net_loop_get(), listen_worker_fd_.get())};
                     if (worker_fd.get() < 0) break;
 
                     connection_core_.on_new_connection(std::move(worker_fd), fd_type::WORKER_FD);
@@ -214,10 +169,10 @@ void connection_actor<Core>::handle_net_event(net_event_t event)
                             {
                                 if (auto session {connection_core_.take_ready_connection(reply.target_fd)})
                                 {
-                                    net_loop_remove_fd(net_loop_.get(), session->control_fd.get());
+                                    net_loop_remove_fd(net_loop_get(), session->control_fd.get());
                                     for(const auto& worker : session->connection_pool)
                                     {
-                                        net_loop_remove_fd(net_loop_.get(), worker.get());
+                                        net_loop_remove_fd(net_loop_get(), worker.get());
                                     }
                                     
                                     orchestrator_->send(message{msg_connection_actor_session_ready{std::move(*session)}});
@@ -259,11 +214,6 @@ void connection_actor<Core>::init() const
         throw std::invalid_argument("connection_actor: orchestrator actor reference cannot be null");
     }
 
-    if (!net_loop_)
-    {
-        throw std::runtime_error("connection_actor: failed to create net_loop_t");
-    }
-
     if (listen_client_fd_.get() < 0) 
     {
         throw std::runtime_error("connection_actor: failed to register listen_client_fd");
@@ -279,21 +229,6 @@ template<connection_core_case Core>
 void connection_actor<Core>::on_receive(message&) {}
 
 template<connection_core_case Core>
-void connection_actor<Core>::on_notify() 
-{
-    if (net_loop_)
-    {
-        net_loop_wakeup(net_loop_.get());
-    }
-}
-
-template<connection_core_case Core>
-void connection_actor<Core>::on_stop() 
-{
-    on_notify();
-}
-
-template<connection_core_case Core>
 void connection_actor<Core>::on_cleanup() noexcept
 {
     net_dispatcher_.clear_all_queue();
@@ -306,14 +241,9 @@ void connection_actor<Core>::on_cleanup() noexcept
 template<connection_core_case Core>
 void connection_actor<Core>::on_init()
 {
-    if (!net_loop_)
-    {
-        net_loop_.reset(net_loop_create());
-        net_dispatcher_ = net_dispatcher(net_loop_.get());
-    }
     listen_ports current = ports_cfg_.load(std::memory_order_acquire);
-    listen_client_fd_.reset(net_loop_create_listen_socket(net_loop_.get(), current.client_port));
-    listen_worker_fd_.reset(net_loop_create_listen_socket(net_loop_.get(), current.worker_port));
+    listen_client_fd_.reset(net_loop_create_listen_socket(net_loop_get(), current.client_port));
+    listen_worker_fd_.reset(net_loop_create_listen_socket(net_loop_get(), current.worker_port));
 
     init();
 

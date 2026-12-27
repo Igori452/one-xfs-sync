@@ -165,11 +165,6 @@ template<orchestrator_core_case Core>
 void orchestrator_actor<Core>::add_peer(actor_ref_t peer)
 {
     if (!peer) return;
-    if (!is_running())
-    {
-        orchestrator_core_.add_peer(std::move(peer));
-        return;
-    }
 
     send(message{sys_add_peer{std::move(peer)}});
 }

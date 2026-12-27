@@ -1,16 +1,26 @@
 #include "one-xfs-sync/actors/orchestrator_actor.hpp"
 #include "one-xfs-sync/epoll_manager/epoll_manager.h"
+#include "one-xfs-sync/utils/net_dispatcher.hpp"
 
 class client_session_actor : public net_actor
 {
     private:
-        struct client
+        struct client_context 
         {
-            uint64_t session_id;
             unique_fd client_fd;
-        };        
+            net_framer framer;
+        
+            client_context() = delete;
+            client_context(unique_fd fd);
+        };
 
-        std::map<client, net_framer> clients_;
+        net_dispatcher dispatcher {net_loop_get()};
+        
+        std::map<int, uint64_t> fd_to_sessions_;
+        std::map<uint64_t, client_context> clients_;
+
+        void handle_add_new_client(uint64_t session, unique_fd fd);
+        void handle_remove_client(uint64_t session);
 
     protected:
         void on_receive(message& msg) override;
@@ -21,9 +31,10 @@ class client_session_actor : public net_actor
         void handle_net_event(net_event_t event) override;
 
     public:
-        client_session_actor() = default;
+        client_session_actor() = delete;
         client_session_actor(actor_ref_t orchestrator);
-        void add_new_client();
+        void add_new_client(uint64_t session, unique_fd fd);
+        void remove_client(uint64_t session);
 
         ~client_session_actor();
 };

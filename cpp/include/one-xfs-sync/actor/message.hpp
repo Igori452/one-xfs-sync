@@ -83,6 +83,17 @@ struct msg_connection_actor_session_ready
     client_session session; ///< Сформированный контекст сессии с переданным владением unique_fd.
 };
 
+struct msg_new_client
+{
+    uint64_t session;
+    unique_fd client_fd;
+};
+
+struct msg_remove_client 
+{
+    uint64_t session;
+};
+
 /**
  * @brief Универсальный контейнер межпоточного обмена сообщениями между акторами.
  */
@@ -93,7 +104,9 @@ using message = std::variant<
     sys_actor_ready,
     sys_actor_failed,
     msg_connection_actor_session_ready,
-    sys_add_peer
+    sys_add_peer,
+    msg_new_client,
+    msg_remove_client
 >;
 
 template <typename... Ts>

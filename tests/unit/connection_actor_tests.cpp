@@ -161,8 +161,8 @@ void test_receive_and_send_reply() {
     int accepted_fd = state->new_connections[0].first;
 
     net_codec::net_message reply_msg{};
-    reply_msg.net_message_t_ = net_codec::net_message_t::OK;
-    reply_msg.session_id_ = 42;
+    reply_msg.type = net_codec::net_message_t::OK;
+    reply_msg.session_id = 42;
 
     {
         std::lock_guard lock(state->mtx);
@@ -225,8 +225,8 @@ void test_ready_connection_removed_from_epoll() {
     int worker_fd = state->new_connections[1].first;
 
     net_codec::net_message ok_msg{};
-    ok_msg.net_message_t_ = net_codec::net_message_t::OK;
-    ok_msg.session_id_ = 1;
+    ok_msg.type = net_codec::net_message_t::OK;
+    ok_msg.session_id = 1;
 
     // Передаем владение unique_fd из held_fds в готовую client_session (как это делает реальный connection_core)
     {
@@ -236,7 +236,7 @@ void test_ready_connection_removed_from_epoll() {
         state->held_fds.erase(client_fd);
         state->held_fds.erase(worker_fd);
 
-        client_session session{std::move(ctrl_ufd), ok_msg.session_id_, 1};
+        client_session session{std::move(ctrl_ufd), ok_msg.session_id, 1};
         session.connection_pool.push_back(std::move(wrk_ufd));
 
         std::queue<core_reply> q;
@@ -272,8 +272,8 @@ void test_welcome_message_on_accept() {
     auto ports = actor.active_ports();
 
     net_codec::net_message welcome_msg{};
-    welcome_msg.net_message_t_ = net_codec::net_message_t::OK;
-    welcome_msg.session_id_ = 777;
+    welcome_msg.type = net_codec::net_message_t::OK;
+    welcome_msg.session_id = 777;
 
     {
         std::lock_guard lock(state->mtx);
@@ -310,12 +310,12 @@ void test_multiple_replies_in_one_batch() {
     int worker_fd = state->new_connections[1].first;
 
     net_codec::net_message msg_to_client{};
-    msg_to_client.net_message_t_ = net_codec::net_message_t::OK;
-    msg_to_client.session_id_ = 10;
+    msg_to_client.type = net_codec::net_message_t::OK;
+    msg_to_client.session_id = 10;
 
     net_codec::net_message msg_to_worker{};
-    msg_to_worker.net_message_t_ = net_codec::net_message_t::OK;
-    msg_to_worker.session_id_ = 20;
+    msg_to_worker.type = net_codec::net_message_t::OK;
+    msg_to_worker.session_id = 20;
 
     {
         std::lock_guard lock(state->mtx);

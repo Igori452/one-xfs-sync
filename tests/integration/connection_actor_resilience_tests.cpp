@@ -197,9 +197,10 @@ void test_crash_and_recovery_with_orchestrator()
         recv_msg = framer.pop();
     }
 
-    assert(recv_msg->net_message_t_ == net_codec::net_message_t::ALLOC_THREADS_REQ);
-    assert(recv_msg->thread_count_.has_value());
-    assert(*(recv_msg->thread_count_) == 2);
+    assert(recv_msg->type == net_codec::net_message_t::ALLOC_THREADS_REQ);
+    auto* msg_threads {std::get_if<uint16_t>(&(recv_msg->payload))};
+    assert(msg_threads);
+    assert(*msg_threads == 2);
     assert(!fatal_called);
 
     orch->stop();

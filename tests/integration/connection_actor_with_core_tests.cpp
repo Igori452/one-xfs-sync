@@ -3,15 +3,7 @@
 
 #include <arpa/inet.h>
 #include <cassert>
-#include <chrono>
-#include <condition_variable>
 #include <iostream>
-#include <mutex>
-#include <queue>
-#include <sys/socket.h>
-#include <thread>
-#include <unistd.h>
-#include <vector>
 
 namespace 
 {
@@ -43,7 +35,16 @@ struct sim_socket
 
     void send_msg(net_codec::net_message_t type, uint64_t s_id, std::optional<uint16_t> msg = std::nullopt) const
     {
-        auto send_msg {net_codec::encode(net_codec::net_message{type, s_id, msg})};
+        net_codec::net_message s_msg;
+        if (msg.has_value())
+        {
+            s_msg = *net_codec::make_threads_msg(type, s_id, *msg);
+        }
+        else 
+        {
+            s_msg = *net_codec::make_empty_msg(type, s_id);
+        }
+        auto send_msg {net_codec::encode(s_msg)};
         assert(send_msg.has_value());
         ssize_t sent {::send(fd.get(), send_msg->data(), send_msg->size(), 0)};
         assert(sent == static_cast<ssize_t>(send_msg->size()));
@@ -129,30 +130,32 @@ void default_test()
 
     sim_socket client {ports.client_port};
     auto msg {client.recv_msg()};
-    assert(msg.net_message_t_ == net_codec::net_message_t::ALLOC_THREADS_REQ);
-    assert(msg.session_id_ > 0);
-    assert(msg.thread_count_ == threads);
+    assert(msg.type == net_codec::net_message_t::ALLOC_THREADS_REQ);
+    assert(msg.session_id > 0);
+    auto* msg_threads {std::get_if<uint16_t>(&(msg.payload))};
+    assert(msg_threads);
+    assert(*msg_threads == threads);
 
-    client.send_msg(net_codec::net_message_t::ALLOC_THREADS_RESP, msg.session_id_, threads);
+    client.send_msg(net_codec::net_message_t::ALLOC_THREADS_RESP, msg.session_id, threads);
     
     std::vector<sim_socket> workers;
     workers.reserve(threads);
     for (std::size_t i {0}; i < threads; ++i)
     {
         workers.emplace_back(ports.worker_port);
-        workers.back().send_msg(net_codec::net_message_t::REGISTER_WORKER, msg.session_id_);
+        workers.back().send_msg(net_codec::net_message_t::REGISTER_WORKER, msg.session_id);
     }
 
     // Клиент получает финальное подтверждение OK
     auto ok_msg {client.recv_msg()};
-    assert(ok_msg.net_message_t_ == net_codec::net_message_t::OK);
-    assert(ok_msg.session_id_ == msg.session_id_);
+    assert(ok_msg.type == net_codec::net_message_t::OK);
+    assert(ok_msg.session_id == msg.session_id);
 
     // Оркестратор забирает готовую сессию
     auto session {orch->pop_session()};
     assert(session.has_value());
     assert(session->real_threads_count == threads);
-    assert(session->session_id == msg.session_id_);
+    assert(session->session_id == msg.session_id);
     assert(session->connection_pool.size() == threads);
 
     // Проверяем, что сокеты ушли из epoll коннектора и работают на стороне оркестратора
@@ -179,18 +182,20 @@ void test_negotiated_fewer_threads()
 
     sim_socket client {ports.client_port};
     auto req {client.recv_msg()};
-    assert(req.thread_count_ == 16);
+    auto* msg_threads {std::get_if<uint16_t>(&(req.payload))};
+    assert(msg_threads);
+    assert(*msg_threads == 16);
 
     const uint16_t agreed = 2;
-    client.send_msg(net_codec::net_message_t::ALLOC_THREADS_RESP, req.session_id_, agreed);
+    client.send_msg(net_codec::net_message_t::ALLOC_THREADS_RESP, req.session_id, agreed);
 
     sim_socket w1 {ports.worker_port};
     sim_socket w2 {ports.worker_port};
-    w1.send_msg(net_codec::net_message_t::REGISTER_WORKER, req.session_id_);
-    w2.send_msg(net_codec::net_message_t::REGISTER_WORKER, req.session_id_);
+    w1.send_msg(net_codec::net_message_t::REGISTER_WORKER, req.session_id);
+    w2.send_msg(net_codec::net_message_t::REGISTER_WORKER, req.session_id);
 
     auto ok {client.recv_msg()};
-    assert(ok.net_message_t_ == net_codec::net_message_t::OK);
+    assert(ok.type == net_codec::net_message_t::OK);
 
     auto session {orch->pop_session()};
     assert(session.has_value());
@@ -217,36 +222,36 @@ void test_concurrent_clients_interleaved()
 
     auto req1 {c1.recv_msg()};
     auto req2 {c2.recv_msg()};
-    assert(req1.session_id_ != req2.session_id_);
+    assert(req1.session_id != req2.session_id);
 
     // Клиент 2 отвечает первым, клиент 1 — вторым
-    c2.send_msg(net_codec::net_message_t::ALLOC_THREADS_RESP, req2.session_id_, 1);
-    c1.send_msg(net_codec::net_message_t::ALLOC_THREADS_RESP, req1.session_id_, 2);
+    c2.send_msg(net_codec::net_message_t::ALLOC_THREADS_RESP, req2.session_id, 1);
+    c1.send_msg(net_codec::net_message_t::ALLOC_THREADS_RESP, req1.session_id, 2);
 
     // Воркеры подключаются вперемешку
     sim_socket w1_a {ports.worker_port};
     sim_socket w2_a {ports.worker_port};
     sim_socket w1_b {ports.worker_port};
 
-    w1_a.send_msg(net_codec::net_message_t::REGISTER_WORKER, req1.session_id_);
-    w2_a.send_msg(net_codec::net_message_t::REGISTER_WORKER, req2.session_id_); // Сессия 2 готова первой
+    w1_a.send_msg(net_codec::net_message_t::REGISTER_WORKER, req1.session_id);
+    w2_a.send_msg(net_codec::net_message_t::REGISTER_WORKER, req2.session_id); // Сессия 2 готова первой
 
     auto ok2 {c2.recv_msg()};
-    assert(ok2.net_message_t_ == net_codec::net_message_t::OK);
+    assert(ok2.type == net_codec::net_message_t::OK);
 
     auto sess_first {orch->pop_session()};
     assert(sess_first.has_value());
-    assert(sess_first->session_id == req2.session_id_);
+    assert(sess_first->session_id == req2.session_id);
     assert(sess_first->connection_pool.size() == 1);
 
     // Дорегистрируем второго воркера для клиента 1
-    w1_b.send_msg(net_codec::net_message_t::REGISTER_WORKER, req1.session_id_);
+    w1_b.send_msg(net_codec::net_message_t::REGISTER_WORKER, req1.session_id);
     auto ok1 {c1.recv_msg()};
-    assert(ok1.net_message_t_ == net_codec::net_message_t::OK);
+    assert(ok1.type == net_codec::net_message_t::OK);
 
     auto sess_second {orch->pop_session()};
     assert(sess_second.has_value());
-    assert(sess_second->session_id == req1.session_id_);
+    assert(sess_second->session_id == req1.session_id);
     assert(sess_second->connection_pool.size() == 2);
 
     conn->stop();
@@ -274,14 +279,14 @@ void test_disconnect_and_garbage_isolation()
 
     // Нарушитель 1: шлёт мусор вместо ALLOC_THREADS_RESP
     (void)bad_client.recv_msg();
-    const uint8_t garbage[] = {0xDE, 0xAD, 0xBE, 0xEF};
-    assert(::send(bad_client.fd.get(), garbage, sizeof(garbage), 0) == sizeof(garbage));
+    std::vector<uint8_t> garbage(net_codec::get_header_size(), 0xFF);
+    assert(::send(bad_client.fd.get(), garbage.data(), garbage.size(), 0) == static_cast<ssize_t>(garbage.size()));
     bad_client.expect_closed_by_server(); // Сервер должен закрыть его сокет
 
     // Нарушитель 2: начинает сессию на 2 воркера, подключает 1 и обрывается
     auto drop_req {drop_client.recv_msg()};
-    drop_client.send_msg(net_codec::net_message_t::ALLOC_THREADS_RESP, drop_req.session_id_, 2);
-    wrk_orphan.send_msg(net_codec::net_message_t::REGISTER_WORKER, drop_req.session_id_);
+    drop_client.send_msg(net_codec::net_message_t::ALLOC_THREADS_RESP, drop_req.session_id, 2);
+    wrk_orphan.send_msg(net_codec::net_message_t::REGISTER_WORKER, drop_req.session_id);
 
     // Отправляем FIN (обрыв соединения), сохраняя дескриптор занятым до конца теста
     ::shutdown(drop_client.fd.get(), SHUT_RDWR);
@@ -294,13 +299,13 @@ void test_disconnect_and_garbage_isolation()
 
     // Нормальный клиент после всех аварий работает штатно
     auto good_req {good_client.recv_msg()};
-    good_client.send_msg(net_codec::net_message_t::ALLOC_THREADS_RESP, good_req.session_id_, 1);
-    good_worker.send_msg(net_codec::net_message_t::REGISTER_WORKER, good_req.session_id_);
+    good_client.send_msg(net_codec::net_message_t::ALLOC_THREADS_RESP, good_req.session_id, 1);
+    good_worker.send_msg(net_codec::net_message_t::REGISTER_WORKER, good_req.session_id);
 
-    assert(good_client.recv_msg().net_message_t_ == net_codec::net_message_t::OK);
+    assert(good_client.recv_msg().type== net_codec::net_message_t::OK);
     auto good_sess {orch->pop_session()};
     assert(good_sess.has_value());
-    assert(good_sess->session_id == good_req.session_id_);
+    assert(good_sess->session_id == good_req.session_id);
 
     conn->stop();
     orch->stop();
@@ -320,9 +325,9 @@ void test_fragmented_tcp_stream()
     sim_socket client {ports.client_port};
     auto req {client.recv_msg()};
 
-    auto encoded {net_codec::encode(net_codec::net_message{
-        net_codec::net_message_t::ALLOC_THREADS_RESP, req.session_id_, 1
-    })};
+    auto resp = net_codec::make_threads_msg(net_codec::net_message_t::ALLOC_THREADS_RESP, req.session_id, 1);
+    assert(resp.has_value());
+    auto encoded = net_codec::encode(*resp);
     assert(encoded.has_value());
 
     // Отправляем по 1 байту с небольшой паузой
@@ -333,9 +338,9 @@ void test_fragmented_tcp_stream()
     }
 
     sim_socket worker {ports.worker_port};
-    worker.send_msg(net_codec::net_message_t::REGISTER_WORKER, req.session_id_);
+    worker.send_msg(net_codec::net_message_t::REGISTER_WORKER, req.session_id);
 
-    assert(client.recv_msg().net_message_t_ == net_codec::net_message_t::OK);
+    assert(client.recv_msg().type == net_codec::net_message_t::OK);
     auto session {orch->pop_session()};
     assert(session.has_value());
 
@@ -364,21 +369,21 @@ void test_workers_arrive_before_client_resp()
     auto req {client.recv_msg()};
 
     // Нетерпеливый воркер шлёт REGISTER_WORKER до ALLOC_THREADS_RESP -> должен быть закрыт сервером
-    impatient_w.send_msg(net_codec::net_message_t::REGISTER_WORKER, req.session_id_);
+    impatient_w.send_msg(net_codec::net_message_t::REGISTER_WORKER, req.session_id);
     impatient_w.expect_closed_by_server();
 
     // Теперь клиент присылает ALLOC_THREADS_RESP на 2 потока, а ждавшие воркеры регистрируются
-    client.send_msg(net_codec::net_message_t::ALLOC_THREADS_RESP, req.session_id_, 2);
+    client.send_msg(net_codec::net_message_t::ALLOC_THREADS_RESP, req.session_id, 2);
     std::this_thread::sleep_for(10ms); // Даём epoll сервера гарантированно обработать ответ клиента раньше воркеров
-    early_w1.send_msg(net_codec::net_message_t::REGISTER_WORKER, req.session_id_);
-    early_w2.send_msg(net_codec::net_message_t::REGISTER_WORKER, req.session_id_);
+    early_w1.send_msg(net_codec::net_message_t::REGISTER_WORKER, req.session_id);
+    early_w2.send_msg(net_codec::net_message_t::REGISTER_WORKER, req.session_id);
 
 
-    assert(client.recv_msg().net_message_t_ == net_codec::net_message_t::OK);
+    assert(client.recv_msg().type == net_codec::net_message_t::OK);
 
     auto session {orch->pop_session()};
     assert(session.has_value());
-    assert(session->session_id == req.session_id_);
+    assert(session->session_id == req.session_id);
     assert(session->connection_pool.size() == 2);
 
     conn->stop();

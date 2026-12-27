@@ -24,14 +24,18 @@ std::optional<core_reply> connection_core::on_new_connection(unique_fd fd, fd_ty
         fd_to_session_.try_emplace(val_fd, next_session_id_);
         clients_.try_emplace(val_fd, std::move(fd));
 
-        net_codec::net_message msg_answer 
-        {
+        auto msg_answer = net_codec::make_threads_msg(
             net_codec::net_message_t::ALLOC_THREADS_REQ,
             next_session_id_++,
             expected_threads_
-        };
+        );
+        if (!msg_answer.has_value())
+        {
+            clear_client(val_fd);
+            return std::nullopt;
+        }
 
-        return core_reply{val_fd, msg_answer};
+        return core_reply{val_fd, std::move(*msg_answer)};
     }
     else if (type == fd_type::WORKER_FD)
     {
@@ -81,38 +85,41 @@ std::queue<core_reply> connection_core::on_data_received(int fd, std::span<const
     {
         auto& msg {msgs.front()};
 
-        switch (msg.net_message_t_)
+        switch (msg.type)
         {
             case net_codec::net_message_t::ALLOC_THREADS_RESP:
             {
-
+                const auto* threads_count = std::get_if<uint16_t>(&msg.payload);
                 if (    !fd_to_session_.contains(fd) 
-                    ||  !msg.thread_count_.has_value() 
-                    ||  *msg.thread_count_ < 1 
-                    ||  msg.session_id_ != fd_to_session_.at(fd) 
-                    ||  sessions_.contains(msg.session_id_)
+                    ||  !threads_count
+                    ||  *threads_count < 1 
+                    ||  msg.session_id != fd_to_session_.at(fd) 
+                    ||  sessions_.contains(msg.session_id)
                     ||  !clients_.contains(fd))
                 {
                     return get_error_answer(fd);
                 }
 
                 auto client_it {clients_.find(fd)};
-                sessions_.try_emplace(msg.session_id_, std::make_unique<client_session>(std::move(client_it->second), msg.session_id_, *(msg.thread_count_)));
+                sessions_.try_emplace(
+                    msg.session_id, 
+                    std::make_unique<client_session>(std::move(client_it->second), msg.session_id, *threads_count)
+                );
                 clients_.erase(client_it);
 
                 break;
             }
             case net_codec::net_message_t::REGISTER_WORKER:
             {
-                if (    !sessions_.contains(msg.session_id_) 
+                if (    !sessions_.contains(msg.session_id) 
                     ||  !workers_.contains(fd) 
-                    ||  sessions_.at(msg.session_id_)->real_threads_count == sessions_.at(msg.session_id_)->connection_pool.size())
+                    ||  sessions_.at(msg.session_id)->real_threads_count == sessions_.at(msg.session_id)->connection_pool.size())
                 {
                     workers_.erase(fd);
                     return get_error_answer(fd);
                 }
 
-                auto& session {sessions_.at(msg.session_id_)};
+                auto& session {sessions_.at(msg.session_id)};
 
                 auto worker_it {workers_.find(fd)};
                 session->connection_pool.emplace_back(std::move(worker_it->second));
@@ -121,20 +128,19 @@ std::queue<core_reply> connection_core::on_data_received(int fd, std::span<const
 
                 if (session->real_threads_count == session->connection_pool.size())
                 {
-                    net_codec::net_message msg_answer
+                    auto msg_answer = net_codec::make_empty_msg(net_codec::net_message_t::OK, msg.session_id);
+                    if (!msg_answer.has_value())
                     {
-                        net_codec::net_message_t::OK,
-                        msg.session_id_,
-                        std::nullopt
-                    };
-                    answers.emplace(core_reply{session->control_fd.get(), msg_answer});
+                        return get_error_answer(fd);
+                    }
+                    answers.emplace(core_reply{session->control_fd.get(), std::move(*msg_answer)});
                 }
 
                 break;
             }
             case net_codec::net_message_t::STOP_WORK:
             {
-                if (!fd_to_session_.contains(fd) || msg.session_id_ != fd_to_session_.at(fd) || !sessions_.contains(fd_to_session_.at(fd)))
+                if (!fd_to_session_.contains(fd) || msg.session_id != fd_to_session_.at(fd) || !sessions_.contains(fd_to_session_.at(fd)))
                 {
                     return get_error_answer(fd);
                 }

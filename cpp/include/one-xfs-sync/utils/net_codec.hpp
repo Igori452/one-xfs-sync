@@ -36,6 +36,7 @@ class net_codec
 
         static std::optional<uint16_t> get_payload_size(net_message_t type_, const payload_t& payload_);
         static std::optional<net_message> make_net_message(net_message_t type_, uint64_t session_id_, payload_t payload_);
+        static bool is_valid_payload_size(net_message_t type, uint16_t payload_size);
 
     public:
         net_codec() = delete;
@@ -47,5 +48,11 @@ class net_codec
         static std::optional<std::vector<uint8_t>> encode(const net_message& msg);
         static std::optional<net_message> decode(std::span<const uint8_t> data);
         static std::optional<std::size_t> get_full_msg_size(const net_message& msg);
-        static std::size_t get_header_size() noexcept;
+        static std::optional<std::size_t> expected_frame_size(std::span<const uint8_t> data);
+        static constexpr std::size_t get_header_size() noexcept;
 };
+
+constexpr std::size_t net_codec::get_header_size() noexcept
+{
+    return HEADER_SIZE;
+}

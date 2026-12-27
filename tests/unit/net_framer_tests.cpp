@@ -10,12 +10,31 @@
 
 namespace {
 
-std::vector<uint8_t> make_encoded(net_codec::net_message_t type,
-                                  uint64_t session_id,
-                                  std::optional<uint16_t> threads = std::nullopt)
+using msg_t = net_codec::net_message_t;
+
+std::vector<uint8_t> make_encoded_empty(msg_t type, uint64_t session_id)
 {
-    net_codec::net_message msg{type, session_id, threads};
-    auto encoded = net_codec::encode(msg);
+    auto msg = net_codec::make_empty_msg(type, session_id);
+    assert(msg.has_value());
+    auto encoded = net_codec::encode(*msg);
+    assert(encoded.has_value());
+    return *encoded;
+}
+
+std::vector<uint8_t> make_encoded_threads(msg_t type, uint64_t session_id, uint16_t threads)
+{
+    auto msg = net_codec::make_threads_msg(type, session_id, threads);
+    assert(msg.has_value());
+    auto encoded = net_codec::encode(*msg);
+    assert(encoded.has_value());
+    return *encoded;
+}
+
+std::vector<uint8_t> make_encoded_path(uint64_t session_id, std::string_view path)
+{
+    auto msg = net_codec::make_path_req(session_id, path);
+    assert(msg.has_value());
+    auto encoded = net_codec::encode(*msg);
     assert(encoded.has_value());
     return *encoded;
 }
@@ -27,7 +46,6 @@ void test_empty_and_initial_state()
     assert(!framer.pop().has_value());
 
     std::vector<uint8_t> empty;
-    // Пустой срез не является ошибкой протокола
     assert(framer.feed(empty));
     assert(!framer.has_message());
 }
@@ -36,53 +54,77 @@ void test_single_complete_message()
 {
     net_framer framer;
 
-    auto bytes = make_encoded(net_codec::net_message_t::ALLOC_THREADS_REQ, 42, 8);
-    assert(framer.feed(bytes));
-    assert(framer.has_message());
+    // Сообщение с числом потоков
+    {
+        auto bytes = make_encoded_threads(msg_t::ALLOC_THREADS_REQ, 42, 8);
+        assert(framer.feed(bytes));
+        assert(framer.has_message());
 
-    auto msg = framer.pop();
-    assert(msg.has_value());
-    assert(msg->net_message_t_ == net_codec::net_message_t::ALLOC_THREADS_REQ);
-    assert(msg->session_id_ == 42u);
-    assert(msg->thread_count_.has_value());
-    assert(*msg->thread_count_ == 8u);
+        auto msg = framer.pop();
+        assert(msg.has_value());
+        assert(msg->type == msg_t::ALLOC_THREADS_REQ);
+        assert(msg->session_id == 42u);
+        assert(std::get<uint16_t>(msg->payload) == 8u);
 
-    assert(!framer.has_message());
-    assert(!framer.pop().has_value());
+        assert(!framer.has_message());
+        assert(!framer.pop().has_value());
+    }
+
+    // Сообщение с путём переменной длины
+    {
+        const std::string expected_path = "/mnt/xfs/volume1/dir/archive.tar";
+        auto bytes = make_encoded_path(105, expected_path);
+        assert(framer.feed(bytes));
+        assert(framer.has_message());
+
+        auto msg = framer.pop();
+        assert(msg.has_value());
+        assert(msg->type == msg_t::PATH_REQ);
+        assert(msg->session_id == 105u);
+        assert(std::get<std::string>(msg->payload) == expected_path);
+        assert(!framer.has_message());
+    }
 }
 
 void test_multiple_messages_in_one_chunk()
 {
     net_framer framer;
 
-    auto m1 = make_encoded(net_codec::net_message_t::OK, 100);
-    auto m2 = make_encoded(net_codec::net_message_t::ALLOC_THREADS_RESP, 200, 16);
-    auto m3 = make_encoded(net_codec::net_message_t::STOP_WORK, 300);
+    auto m1 = make_encoded_empty(msg_t::OK, 100);
+    auto m2 = make_encoded_threads(msg_t::ALLOC_THREADS_RESP, 200, 16);
+    auto m3 = make_encoded_path(250, "/var/data/sync_target");
+    auto m4 = make_encoded_empty(msg_t::STOP_WORK, 300);
 
     std::vector<uint8_t> stream;
     stream.insert(stream.end(), m1.begin(), m1.end());
     stream.insert(stream.end(), m2.begin(), m2.end());
     stream.insert(stream.end(), m3.begin(), m3.end());
+    stream.insert(stream.end(), m4.begin(), m4.end());
 
     assert(framer.feed(stream));
 
     auto res1 = framer.pop();
     assert(res1.has_value());
-    assert(res1->net_message_t_ == net_codec::net_message_t::OK);
-    assert(res1->session_id_ == 100u);
-    assert(!res1->thread_count_.has_value());
+    assert(res1->type == msg_t::OK);
+    assert(res1->session_id == 100u);
+    assert(std::holds_alternative<std::monostate>(res1->payload));
 
     auto res2 = framer.pop();
     assert(res2.has_value());
-    assert(res2->net_message_t_ == net_codec::net_message_t::ALLOC_THREADS_RESP);
-    assert(res2->session_id_ == 200u);
-    assert(res2->thread_count_.has_value());
-    assert(*res2->thread_count_ == 16u);
+    assert(res2->type == msg_t::ALLOC_THREADS_RESP);
+    assert(res2->session_id == 200u);
+    assert(std::get<uint16_t>(res2->payload) == 16u);
 
     auto res3 = framer.pop();
     assert(res3.has_value());
-    assert(res3->net_message_t_ == net_codec::net_message_t::STOP_WORK);
-    assert(res3->session_id_ == 300u);
+    assert(res3->type == msg_t::PATH_REQ);
+    assert(res3->session_id == 250u);
+    assert(std::get<std::string>(res3->payload) == "/var/data/sync_target");
+
+    auto res4 = framer.pop();
+    assert(res4.has_value());
+    assert(res4->type == msg_t::STOP_WORK);
+    assert(res4->session_id == 300u);
 
     assert(!framer.has_message());
 }
@@ -90,11 +132,11 @@ void test_multiple_messages_in_one_chunk()
 void test_byte_by_byte_fragmentation()
 {
     net_framer framer;
-    auto bytes = make_encoded(net_codec::net_message_t::ALLOC_THREADS_REQ, 999, 4);
+    const std::string long_path(300, 'x');
+    auto bytes = make_encoded_path(999, long_path);
 
     for (std::size_t i = 0; i + 1 < bytes.size(); ++i)
     {
-        // Неполный кадр — формат валиден (true), но сообщения пока нет (false)
         assert(framer.feed(std::span<const uint8_t>{&bytes[i], 1}));
         assert(!framer.has_message());
     }
@@ -104,58 +146,58 @@ void test_byte_by_byte_fragmentation()
 
     auto msg = framer.pop();
     assert(msg.has_value());
-    assert(msg->session_id_ == 999u);
-    assert(msg->thread_count_.value_or(0) == 4u);
+    assert(msg->session_id == 999u);
+    assert(std::get<std::string>(msg->payload) == long_path);
 }
 
 void test_split_across_chunks_with_trailing_bytes()
 {
     net_framer framer;
 
-    auto m1 = make_encoded(net_codec::net_message_t::OK, 11);                   // 9 байт
-    auto m2 = make_encoded(net_codec::net_message_t::ALLOC_THREADS_REQ, 22, 2); // 11 байт
+    auto m1 = make_encoded_empty(msg_t::OK, 11);           // 11 байт
+    auto m2 = make_encoded_path(22, "/tmp/test_path");     // 11 + 14 = 25 байт
 
     std::vector<uint8_t> full;
     full.insert(full.end(), m1.begin(), m1.end());
     full.insert(full.end(), m2.begin(), m2.end());
 
-    // Первый чанк: 9 байт первого + 4 байта второго = 13 байт
-    assert(framer.feed(std::span<const uint8_t>{full.data(), 13}));
+    // Первый чанк: 11 байт первого + 6 байт заголовка второго = 17 байт
+    assert(framer.feed(std::span<const uint8_t>{full.data(), 17}));
     assert(framer.has_message());
 
     auto res1 = framer.pop();
     assert(res1.has_value());
-    assert(res1->session_id_ == 11u);
+    assert(res1->session_id == 11u);
     assert(!framer.has_message());
 
-    // Второй чанк: оставшиеся 7 байт второго сообщения
-    assert(framer.feed(std::span<const uint8_t>{full.data() + 13, 7}));
+    // Второй чанк: оставшиеся 19 байт второго сообщения
+    assert(framer.feed(std::span<const uint8_t>{full.data() + 17, 19}));
     assert(framer.has_message());
 
     auto res2 = framer.pop();
     assert(res2.has_value());
-    assert(res2->session_id_ == 22u);
-    assert(res2->thread_count_.value_or(0) == 2u);
+    assert(res2->session_id == 22u);
+    assert(std::get<std::string>(res2->payload) == "/tmp/test_path");
 }
 
 void test_clear_drops_incomplete_buffer()
 {
     net_framer framer;
 
-    auto partial = make_encoded(net_codec::net_message_t::OK, 555);
-    assert(framer.feed(std::span<const uint8_t>{partial.data(), 4}));
+    auto partial = make_encoded_path(555, "/incomplete/path");
+    assert(framer.feed(std::span<const uint8_t>{partial.data(), 15}));
     assert(!framer.has_message());
 
     framer.clear();
 
-    auto fresh = make_encoded(net_codec::net_message_t::STOP_WORK, 777);
+    auto fresh = make_encoded_empty(msg_t::STOP_WORK, 777);
     assert(framer.feed(fresh));
     assert(framer.has_message());
 
     auto msg = framer.pop();
     assert(msg.has_value());
-    assert(msg->net_message_t_ == net_codec::net_message_t::STOP_WORK);
-    assert(msg->session_id_ == 777u);
+    assert(msg->type == msg_t::STOP_WORK);
+    assert(msg->session_id == 777u);
 }
 
 void test_recv_from_non_blocking_socketpair()
@@ -172,11 +214,14 @@ void test_recv_from_non_blocking_socketpair()
     assert(framer.recv_from(fds[0]) == 0u);
     assert(!framer.has_message());
 
-    // 100 сообщений * 11 байт = 1100 байт (пробиваем буфер 512 байт в recv_from)
-    std::vector<uint8_t> bulk;
-    for (uint64_t i = 0; i < 100; ++i)
+    // Отправляем большое сообщение PATH_REQ на 4096 байт (максимум протокола, > 512 байт буфера recv_from)
+    // плюс серию мелких сообщений
+    const std::string max_path(4096, 'z');
+    std::vector<uint8_t> bulk = make_encoded_path(7777, max_path);
+
+    for (uint64_t i = 0; i < 50; ++i)
     {
-        auto m = make_encoded(net_codec::net_message_t::ALLOC_THREADS_REQ, i, static_cast<uint16_t>(i + 1));
+        auto m = make_encoded_threads(msg_t::ALLOC_THREADS_REQ, i, static_cast<uint16_t>(i + 1));
         bulk.insert(bulk.end(), m.begin(), m.end());
     }
 
@@ -186,12 +231,18 @@ void test_recv_from_non_blocking_socketpair()
     std::size_t read_bytes = framer.recv_from(fds[0]);
     assert(read_bytes == bulk.size());
 
-    for (uint64_t i = 0; i < 100; ++i)
+    auto first = framer.pop();
+    assert(first.has_value());
+    assert(first->type == msg_t::PATH_REQ);
+    assert(first->session_id == 7777u);
+    assert(std::get<std::string>(first->payload) == max_path);
+
+    for (uint64_t i = 0; i < 50; ++i)
     {
         auto msg = framer.pop();
         assert(msg.has_value());
-        assert(msg->session_id_ == i);
-        assert(msg->thread_count_.value_or(0) == static_cast<uint16_t>(i + 1));
+        assert(msg->session_id == i);
+        assert(std::get<uint16_t>(msg->payload) == static_cast<uint16_t>(i + 1));
     }
     assert(!framer.has_message());
 
@@ -201,37 +252,51 @@ void test_recv_from_non_blocking_socketpair()
 
 void test_invalid_header_sets_sticky_error_until_clear()
 {
+    const std::size_t hdr_size = net_codec::get_header_size();
     net_framer framer;
 
-    // 1. Неизвестный тип сообщения (0xFF) сразу переводит парсер в ошибку
-    std::vector<uint8_t> garbage = {0xFF, 0x01, 0x02, 0x03};
+    // Полный заголовок (11 байт) с неизвестным типом сообщения (0xFF) переводит парсер в ошибку
+    std::vector<uint8_t> garbage(hdr_size, 0x01);
+    garbage[0] = 0xFF;
     assert(!framer.feed(garbage));
     assert(!framer.has_message());
 
-    // 2. Состояние ошибки «залипает»: даже валидные байты отклоняются до clear()
-    auto valid = make_encoded(net_codec::net_message_t::OK, 42);
+    // Состояние ошибки «залипает»: даже валидные байты отклоняются до clear()
+    auto valid = make_encoded_empty(msg_t::OK, 42);
     assert(!framer.feed(valid));
     assert(!framer.has_message());
 
-    // 3. После явного clear() парсер снова штатно принимает сообщения
+    // После явного clear() парсер снова штатно принимает сообщения
     framer.clear();
     assert(framer.feed(valid));
     assert(framer.has_message());
 
     auto msg = framer.pop();
     assert(msg.has_value());
-    assert(msg->net_message_t_ == net_codec::net_message_t::OK);
-    assert(msg->session_id_ == 42u);
+    assert(msg->type == msg_t::OK);
+    assert(msg->session_id == 42u);
+
+    // Превышение MAX_PATH_LEN (payload_size = 5000 = 0x1388) в заголовке PATH_REQ сразу даёт ошибку
+    framer.clear();
+    std::vector<uint8_t> huge_path_hdr(hdr_size, 0x00);
+    huge_path_hdr[0] = static_cast<uint8_t>(msg_t::PATH_REQ);
+    huge_path_hdr[9] = 0x13;
+    huge_path_hdr[10] = 0x88;
+    assert(!framer.feed(huge_path_hdr));
 }
 
 void test_valid_message_followed_by_garbage()
 {
+    const std::size_t hdr_size = net_codec::get_header_size();
     net_framer framer;
 
-    auto m1 = make_encoded(net_codec::net_message_t::OK, 123);
+    auto m1 = make_encoded_empty(msg_t::OK, 123);
     std::vector<uint8_t> stream = m1;
-    stream.push_back(0xEE); // Битый тип второго кадра
-    stream.push_back(0x00);
+
+    // Добавляем полный битый заголовок (11 байт) второго кадра
+    std::vector<uint8_t> bad_hdr(hdr_size, 0x00);
+    bad_hdr[0] = 0xEE;
+    stream.insert(stream.end(), bad_hdr.begin(), bad_hdr.end());
 
     // Первый кадр успевает распарситься, но из-за второго feed() возвращает false
     assert(!framer.feed(stream));
@@ -239,30 +304,33 @@ void test_valid_message_followed_by_garbage()
 
     auto msg = framer.pop();
     assert(msg.has_value());
-    assert(msg->session_id_ == 123u);
+    assert(msg->session_id == 123u);
     assert(!framer.has_message());
 
     // Последующий вызов feed() всё так же заблокирован до clear()
-    auto m2 = make_encoded(net_codec::net_message_t::STOP_WORK, 456);
+    auto m2 = make_encoded_empty(msg_t::STOP_WORK, 456);
     assert(!framer.feed(m2));
 }
 
 void test_garbage_appended_to_partial_valid_frame()
 {
+    const std::size_t hdr_size = net_codec::get_header_size();
     net_framer framer;
 
-    auto valid = make_encoded(net_codec::net_message_t::OK, 77); // 9 байт
+    auto valid = make_encoded_empty(msg_t::OK, 77); // 11 байт
     // Кладём первые 4 валидных байта — пока всё хорошо
     assert(framer.feed(std::span<const uint8_t>{valid.data(), 4}));
     assert(!framer.has_message());
 
-    // Досылаем оставшиеся 5 байт первого кадра + битый байт второго кадра
+    // Досылаем оставшиеся 7 байт первого кадра + битый заголовок (11 байт) второго кадра
     std::vector<uint8_t> tail(valid.begin() + 4, valid.end());
-    tail.push_back(0xAA);
+    std::vector<uint8_t> bad_hdr(hdr_size, 0x00);
+    bad_hdr[0] = 0xAA;
+    tail.insert(tail.end(), bad_hdr.begin(), bad_hdr.end());
 
     assert(!framer.feed(tail));
     assert(framer.has_message());
-    assert(framer.pop()->session_id_ == 77u);
+    assert(framer.pop()->session_id == 77u);
 }
 
 } // namespace

@@ -18,27 +18,30 @@ bool net_framer::feed(std::span<const uint8_t> data)
     auto parse_msgs = [this](std::span<const uint8_t> buf) -> std::size_t 
     {
         std::size_t offset {0};
-        while (offset < buf.size())
+        while (buf.size() - offset >= net_codec::get_header_size())
         {
-            auto msg {net_codec::decode(buf)};
-            if (!msg.has_value() && buf.size() - offset >= net_codec::get_header_size())
+            auto current_span {buf.subspan(offset)};
+
+            auto expected_size {net_codec::expected_frame_size(current_span)};
+            if (!expected_size.has_value())
             {
                 has_error_ = true;
                 break;
             }
-            else if (buf.size() - offset < net_codec::get_header_size())
+
+            if (current_span.size() < *expected_size)
             {
                 break;
             }
 
-            auto msg_size {net_codec::get_full_msg_size(*msg)};
-            if (!msg_size.has_value())
+            auto msg {net_codec::decode(current_span.first(*expected_size))};
+            if (!msg.has_value())
             {
-                has_error_ = false;
+                has_error_ = true;
                 break;
             }
 
-            offset += *msg_size;
+            offset += *expected_size;
             net_messages_.emplace(std::move(*msg));
         }
         return offset;

@@ -62,6 +62,27 @@ std::optional<net_codec::net_message> net_codec::make_net_message(net_codec::net
     return net_message{type_, session_id_, *payload_size, std::move(payload_)};
 }
 
+bool net_codec::is_valid_payload_size(net_message_t type, uint16_t payload_size)
+{
+    switch (type)
+    {
+        case net_message_t::OK:
+        case net_message_t::REGISTER_WORKER:
+        case net_message_t::STOP_WORK:
+            return payload_size == 0;
+
+        case net_message_t::ALLOC_THREADS_REQ:
+        case net_message_t::ALLOC_THREADS_RESP:
+            return payload_size == sizeof(uint16_t);
+
+        case net_message_t::PATH_REQ:
+            return payload_size <= MAX_PATH_LEN;
+
+        default:
+            return false;
+    }
+}
+
 std::optional<net_codec::net_message> net_codec::make_empty_msg(net_codec::net_message_t type, uint64_t session_id)
 {
     return make_net_message(type, session_id, std::monostate{});
@@ -142,7 +163,7 @@ std::optional<net_codec::net_message> net_codec::decode(std::span<const uint8_t>
     msg.payload_size = net_ntohs(payload_size);
     offset += sizeof(msg.payload_size);
 
-    if (msg.payload_size > data.size() - HEADER_SIZE || msg.payload_size > MAX_PATH_LEN)
+    if (msg.payload_size > data.size() - HEADER_SIZE || !is_valid_payload_size(msg.type, msg.payload_size))
     {
         return std::nullopt;
     }
@@ -153,14 +174,12 @@ std::optional<net_codec::net_message> net_codec::decode(std::span<const uint8_t>
         case net_codec::net_message_t::STOP_WORK:
         case net_codec::net_message_t::REGISTER_WORKER:
         {
-            if (msg.payload_size > 0) return std::nullopt;
             msg.payload = std::monostate{};
             break;
         }
         case net_codec::net_message_t::ALLOC_THREADS_REQ:
         case net_codec::net_message_t::ALLOC_THREADS_RESP:
         {
-            if (msg.payload_size != sizeof(uint16_t)) return std::nullopt;
             uint16_t threads_count {0};
             std::memcpy(&threads_count, data.data() + offset, sizeof(threads_count));
             msg.payload = net_ntohs(threads_count);
@@ -192,7 +211,25 @@ std::optional<std::size_t> net_codec::get_full_msg_size(const net_codec::net_mes
     return msg.payload_size + HEADER_SIZE;
 }
 
-std::size_t net_codec::get_header_size() noexcept
+std::optional<std::size_t> net_codec::expected_frame_size(std::span<const uint8_t> data)
 {
-    return HEADER_SIZE;
+    if (data.size() < HEADER_SIZE)
+    {
+        return std::nullopt;
+    }
+
+    net_message_t type {};
+    std::memcpy(&type, data.data(), sizeof(type));
+
+    constexpr std::size_t payload_size_offset {sizeof(net_message_t) + sizeof(uint64_t)};
+    uint16_t raw_payload_size {0};
+    std::memcpy(&raw_payload_size, data.data() + payload_size_offset, sizeof(raw_payload_size));
+    uint16_t payload_size {net_ntohs(raw_payload_size)};
+
+    if (!is_valid_payload_size(type, payload_size))
+    {
+        return std::nullopt;
+    }
+
+    return HEADER_SIZE + payload_size;
 }

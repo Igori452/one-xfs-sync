@@ -4,10 +4,14 @@
 #include <cassert>
 #include <fcntl.h>
 #include <iostream>
+#include <variant>
+#include <vector>
 
 namespace
 {
-    
+
+using msg_t = net_codec::net_message_t;
+
 unique_fd make_dummy_fd()
 {
     int fds[2];
@@ -23,12 +27,16 @@ bool is_fd_open(int fd)
 }
 
 std::vector<uint8_t> pack_msg(
-    net_codec::net_message_t type,
+    msg_t type,
     uint64_t session_id,
     std::optional<uint16_t> thread_count = std::nullopt)
 {
-    net_codec::net_message msg{type, session_id, thread_count};
-    auto encoded = net_codec::encode(msg);
+    auto msg = thread_count.has_value()
+        ? net_codec::make_threads_msg(type, session_id, *thread_count)
+        : net_codec::make_empty_msg(type, session_id);
+
+    assert(msg.has_value());
+    auto encoded = net_codec::encode(*msg);
     assert(encoded.has_value());
     return std::move(*encoded);
 }
@@ -44,10 +52,10 @@ void test_new_client_connection()
     auto reply = core.on_new_connection(std::move(ufd1), fd_type::CLIENT_FD);
     assert(reply.has_value());
     assert(reply->target_fd == fd1);
-    assert(reply->msg.net_message_t_ == net_codec::net_message_t::ALLOC_THREADS_REQ);
-    assert(reply->msg.session_id_ == 1ULL);
-    assert(reply->msg.thread_count_.has_value());
-    assert(*reply->msg.thread_count_ == 4U);
+    assert(reply->msg.type == msg_t::ALLOC_THREADS_REQ);
+    assert(reply->msg.session_id == 1ULL);
+    assert(std::holds_alternative<uint16_t>(reply->msg.payload));
+    assert(std::get<uint16_t>(reply->msg.payload) == 4U);
     assert(!core.client_is_ready(fd1));
     assert(is_fd_open(fd1));
 
@@ -57,7 +65,7 @@ void test_new_client_connection()
     auto reply2 = core.on_new_connection(std::move(ufd2), fd_type::CLIENT_FD);
     assert(reply2.has_value());
     assert(reply2->target_fd == fd2);
-    assert(reply2->msg.session_id_ == 2ULL);
+    assert(reply2->msg.session_id == 2ULL);
 }
 
 // Воркеры и невалидные / дублирующиеся дескрипторы
@@ -97,10 +105,10 @@ void test_full_handshake_and_take_ready_connection()
 
     auto init_reply = core.on_new_connection(std::move(c_ufd), fd_type::CLIENT_FD);
     assert(init_reply.has_value());
-    const uint64_t sid = init_reply->msg.session_id_;
+    const uint64_t sid = init_reply->msg.session_id;
 
     // Клиент согласует 3 потока (меньше запрошенных 8)
-    auto resp_bytes = pack_msg(net_codec::net_message_t::ALLOC_THREADS_RESP, sid, 3);
+    auto resp_bytes = pack_msg(msg_t::ALLOC_THREADS_RESP, sid, 3);
     auto replies = core.on_data_received(cfd, resp_bytes);
     assert(replies.empty());
     assert(!core.client_is_ready(cfd));
@@ -108,7 +116,7 @@ void test_full_handshake_and_take_ready_connection()
 
     // Подключаются и регистрируются 3 воркера
     std::vector<int> raw_worker_fds;
-    auto reg_bytes = pack_msg(net_codec::net_message_t::REGISTER_WORKER, sid);
+    auto reg_bytes = pack_msg(msg_t::REGISTER_WORKER, sid);
 
     for (std::size_t i = 0; i < 3; ++i)
     {
@@ -130,8 +138,9 @@ void test_full_handshake_and_take_ready_connection()
             assert(w_replies.size() == 1U);
             const auto& ok_reply = w_replies.front();
             assert(ok_reply.target_fd == cfd);
-            assert(ok_reply.msg.net_message_t_ == net_codec::net_message_t::OK);
-            assert(ok_reply.msg.session_id_ == sid);
+            assert(ok_reply.msg.type == msg_t::OK);
+            assert(ok_reply.msg.session_id == sid);
+            assert(std::holds_alternative<std::monostate>(ok_reply.msg.payload));
             assert(core.client_is_ready(cfd));
         }
     }
@@ -171,9 +180,9 @@ void test_fragmented_and_coalesced_frames()
     auto c_ufd = make_dummy_fd();
     int cfd = c_ufd.get();
     auto init_reply = core.on_new_connection(std::move(c_ufd), fd_type::CLIENT_FD);
-    const uint64_t sid = init_reply->msg.session_id_;
+    const uint64_t sid = init_reply->msg.session_id;
 
-    auto resp_bytes = pack_msg(net_codec::net_message_t::ALLOC_THREADS_RESP, sid, 1);
+    auto resp_bytes = pack_msg(msg_t::ALLOC_THREADS_RESP, sid, 1);
 
     // Передаём по 1 байту
     for (std::size_t i = 0; i < resp_bytes.size(); ++i)
@@ -186,21 +195,21 @@ void test_fragmented_and_coalesced_frames()
     int wfd = w_ufd.get();
     assert(!core.on_new_connection(std::move(w_ufd), fd_type::WORKER_FD).has_value());
 
-    auto reg_bytes = pack_msg(net_codec::net_message_t::REGISTER_WORKER, sid);
+    auto reg_bytes = pack_msg(msg_t::REGISTER_WORKER, sid);
     auto final_replies = core.on_data_received(wfd, reg_bytes);
 
     assert(final_replies.size() == 1U);
-    assert(final_replies.front().msg.net_message_t_ == net_codec::net_message_t::OK);
+    assert(final_replies.front().msg.type == msg_t::OK);
     assert(core.client_is_ready(cfd));
 
     // Склейка двух кадров в одном буфере: ALLOC_THREADS_RESP + STOP_WORK
     auto c2_ufd = make_dummy_fd();
     int cfd2 = c2_ufd.get();
     auto init2 = core.on_new_connection(std::move(c2_ufd), fd_type::CLIENT_FD);
-    const uint64_t sid2 = init2->msg.session_id_;
+    const uint64_t sid2 = init2->msg.session_id;
 
-    auto frame1 = pack_msg(net_codec::net_message_t::ALLOC_THREADS_RESP, sid2, 2);
-    auto frame2 = pack_msg(net_codec::net_message_t::STOP_WORK, sid2);
+    auto frame1 = pack_msg(msg_t::ALLOC_THREADS_RESP, sid2, 2);
+    auto frame2 = pack_msg(msg_t::STOP_WORK, sid2);
 
     std::vector<uint8_t> combined;
     combined.insert(combined.end(), frame1.begin(), frame1.end());
@@ -226,12 +235,13 @@ void test_protocol_violations()
     core.on_new_connection(std::move(c1), fd_type::CLIENT_FD);
     assert(core.on_data_received(fd1, {}).empty());
 
-    // Битый кадр от клиента -> очистка и закрытие сокета без ответа
-    std::vector<uint8_t> garbage{0xFF, 0x00, 0x01};
+    // Полный битый заголовок (11 байт) от клиента -> очистка и закрытие сокета без ответа
+    std::vector<uint8_t> garbage(net_codec::get_header_size(), 0x00);
+    garbage[0] = 0xFF;
     assert(core.on_data_received(fd1, garbage).empty());
     assert(!is_fd_open(fd1));
 
-    // Битый кадр от воркера -> очистка и закрытие сокета без ответа
+    // Битый заголовок от воркера -> очистка и закрытие сокета без ответа
     auto w1 = make_dummy_fd();
     int wfd1 = w1.get();
     core.on_new_connection(std::move(w1), fd_type::WORKER_FD);
@@ -242,7 +252,7 @@ void test_protocol_violations()
     auto c2 = make_dummy_fd();
     int fd2 = c2.get();
     auto init2 = core.on_new_connection(std::move(c2), fd_type::CLIENT_FD);
-    auto zero_threads = pack_msg(net_codec::net_message_t::ALLOC_THREADS_RESP, init2->msg.session_id_, 0);
+    auto zero_threads = pack_msg(msg_t::ALLOC_THREADS_RESP, init2->msg.session_id, 0);
     assert(core.on_data_received(fd2, zero_threads).empty());
     assert(!is_fd_open(fd2));
 
@@ -250,7 +260,7 @@ void test_protocol_violations()
     auto c3 = make_dummy_fd();
     int fd3 = c3.get();
     auto init3 = core.on_new_connection(std::move(c3), fd_type::CLIENT_FD);
-    auto wrong_sid = pack_msg(net_codec::net_message_t::ALLOC_THREADS_RESP, init3->msg.session_id_ + 99, 2);
+    auto wrong_sid = pack_msg(msg_t::ALLOC_THREADS_RESP, init3->msg.session_id + 99, 2);
     assert(core.on_data_received(fd3, wrong_sid).empty());
     assert(!is_fd_open(fd3));
 
@@ -258,13 +268,25 @@ void test_protocol_violations()
     auto c4 = make_dummy_fd();
     int fd4 = c4.get();
     auto init4 = core.on_new_connection(std::move(c4), fd_type::CLIENT_FD);
-    const uint64_t sid4 = init4->msg.session_id_;
-    auto valid_resp = pack_msg(net_codec::net_message_t::ALLOC_THREADS_RESP, sid4, 1);
+    const uint64_t sid4 = init4->msg.session_id;
+    auto valid_resp = pack_msg(msg_t::ALLOC_THREADS_RESP, sid4, 1);
     assert(core.on_data_received(fd4, valid_resp).empty());
     assert(is_fd_open(fd4));
 
     assert(core.on_data_received(fd4, valid_resp).empty());
     assert(!is_fd_open(fd4));
+
+    // Неожиданный PATH_REQ на этапе рукопожатия -> закрытие сокета
+    auto c5 = make_dummy_fd();
+    int fd5 = c5.get();
+    auto init5 = core.on_new_connection(std::move(c5), fd_type::CLIENT_FD);
+    auto path_msg = net_codec::make_path_req(init5->msg.session_id, "/mnt/xfs");
+    assert(path_msg.has_value());
+    auto path_bytes = net_codec::encode(*path_msg);
+    assert(path_bytes.has_value());
+
+    assert(core.on_data_received(fd5, *path_bytes).empty());
+    assert(!is_fd_open(fd5));
 }
 
 // Ошибки регистрации воркеров
@@ -274,25 +296,25 @@ void test_worker_registration_errors()
     auto c1 = make_dummy_fd();
     int cfd = c1.get();
     auto init = core.on_new_connection(std::move(c1), fd_type::CLIENT_FD);
-    const uint64_t sid = init->msg.session_id_;
+    const uint64_t sid = init->msg.session_id;
 
     // Регистрация воркера до создания сессии -> закрывается только воркер, клиент жив
     auto w1 = make_dummy_fd();
     int wfd1 = w1.get();
     core.on_new_connection(std::move(w1), fd_type::WORKER_FD);
-    auto reg_msg = pack_msg(net_codec::net_message_t::REGISTER_WORKER, sid);
+    auto reg_msg = pack_msg(msg_t::REGISTER_WORKER, sid);
     assert(core.on_data_received(wfd1, reg_msg).empty());
     assert(!is_fd_open(wfd1));
     assert(is_fd_open(cfd));
 
     // Создаём сессию на 1 поток и заполняем её
-    core.on_data_received(cfd, pack_msg(net_codec::net_message_t::ALLOC_THREADS_RESP, sid, 1));
+    core.on_data_received(cfd, pack_msg(msg_t::ALLOC_THREADS_RESP, sid, 1));
     auto w2 = make_dummy_fd();
     int wfd2 = w2.get();
     core.on_new_connection(std::move(w2), fd_type::WORKER_FD);
     auto ok_reg = core.on_data_received(wfd2, reg_msg);
     assert(ok_reg.size() == 1U);
-    assert(ok_reg.front().msg.net_message_t_ == net_codec::net_message_t::OK);
+    assert(ok_reg.front().msg.type == msg_t::OK);
 
     // Переполнение пула (лишний воркер) -> закрывается только лишний воркер, готовая сессия не страдает
     auto w3 = make_dummy_fd();
@@ -308,7 +330,7 @@ void test_worker_registration_errors()
     auto w4 = make_dummy_fd();
     int wfd4 = w4.get();
     core.on_new_connection(std::move(w4), fd_type::WORKER_FD);
-    assert(core.on_data_received(wfd4, pack_msg(net_codec::net_message_t::STOP_WORK, sid)).empty());
+    assert(core.on_data_received(wfd4, pack_msg(msg_t::STOP_WORK, sid)).empty());
     assert(!is_fd_open(wfd4));
 }
 
@@ -338,13 +360,13 @@ void test_disconnect_and_clear_all()
     auto c2 = make_dummy_fd();
     int fd2 = c2.get();
     auto init = core.on_new_connection(std::move(c2), fd_type::CLIENT_FD);
-    const uint64_t sid = init->msg.session_id_;
-    core.on_data_received(fd2, pack_msg(net_codec::net_message_t::ALLOC_THREADS_RESP, sid, 1));
+    const uint64_t sid = init->msg.session_id;
+    core.on_data_received(fd2, pack_msg(msg_t::ALLOC_THREADS_RESP, sid, 1));
 
     auto w2 = make_dummy_fd();
     int wfd2 = w2.get();
     core.on_new_connection(std::move(w2), fd_type::WORKER_FD);
-    core.on_data_received(wfd2, pack_msg(net_codec::net_message_t::REGISTER_WORKER, sid));
+    core.on_data_received(wfd2, pack_msg(msg_t::REGISTER_WORKER, sid));
     assert(core.client_is_ready(fd2));
 
     core.on_disconnect(fd2);

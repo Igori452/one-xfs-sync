@@ -2,18 +2,21 @@
 
 #include "one-xfs-sync/actor/actor.hpp"
 #include "one-xfs-sync/core/orchestrator_core.hpp"
+#include "one-xfs-sync/epoll_manager/epoll_manager.h"
 
 template<typename T>
-concept orchestrator_core_case = requires(T core, const actor_ref_t peer, const sys_pong& pong, const sys_actor_ready& ready, std::string_view err)
+concept orchestrator_core_case = requires(
+    T core, actor_ref_t peer, actor_role role,
+    std::size_t seq, bool is_starting, std::string_view err)
 {
     { core.set_self(peer) } noexcept;
     { core.handle_all_ping() };
-    { core.handle_pong(pong) };
-    { core.handle_restart(peer) };
-    { core.handle_actor_ready(ready) };
+    { core.handle_pong(role, seq, is_starting) };
+    { core.handle_restart(role) };
+    { core.handle_actor_ready(role) };
     { core.handle_timer() };
     { core.shutdown(err) } noexcept;
-    { core.add_peer(peer) };
+    { core.add_peer(peer, role) };
 };
 
 template<orchestrator_core_case Core = orchestrator_core>
@@ -25,8 +28,12 @@ class orchestrator_actor : public actor
 
         Core orchestrator_core_;
 
+        std::unordered_map<actor_ref_t, actor_role> actor_to_role_;
+
         template<typename Func>
         void safe_execute(Func&& func) noexcept;
+
+        std::optional<actor_role> find_role(const actor_ref_t& actor) const noexcept;
 
     protected:
         void on_receive(message& msg) override;
@@ -40,7 +47,7 @@ class orchestrator_actor : public actor
         template<typename... Args>
         explicit orchestrator_actor(std::chrono::milliseconds ping_interval, Args&&... args);
         
-        void add_peer(actor_ref_t peer);
+        void add_peer(actor_ref_t peer, actor_role role);
         ~orchestrator_actor() override;
 };
 
@@ -122,14 +129,47 @@ void orchestrator_actor<Core>::safe_execute(Func&& func) noexcept
 }
 
 template<orchestrator_core_case Core>
+std::optional<actor_role> orchestrator_actor<Core>::find_role(const actor_ref_t& actor) const noexcept
+{
+    auto it {actor_to_role_.find(actor)};
+    if (it == actor_to_role_.end()) return std::nullopt;
+    return it->second;
+}
+
+template<orchestrator_core_case Core>
 void orchestrator_actor<Core>::on_receive(message& msg) 
 {
     safe_execute([this, &msg](){
         std::visit(overloaded{
-            [this](sys_pong& msg)           { orchestrator_core_.handle_pong(msg); },
-            [this](sys_actor_ready& msg)    { orchestrator_core_.handle_actor_ready(msg); },
-            [this](sys_actor_failed& msg)   { orchestrator_core_.handle_restart(msg.sender); },
-            [this](sys_add_peer& msg)       { orchestrator_core_.add_peer(msg.new_peer); },
+            [this](sys_pong& msg)
+            { 
+                if (auto role {find_role(msg.sender)}; role.has_value())
+                {
+                    orchestrator_core_.handle_pong(*role, msg.seq, msg.is_starting); 
+                }
+            },
+            [this](sys_actor_ready& msg)
+            {
+                if (auto role {find_role(msg.sender)}; role.has_value())
+                {
+                    orchestrator_core_.handle_actor_ready(*role);
+                }
+            },
+            [this](sys_actor_failed& msg)
+            {
+                if (auto role {find_role(msg.sender)}; role.has_value())
+                {
+                    orchestrator_core_.handle_restart(*role);
+                } 
+            },
+            [this](sys_add_peer& msg)
+            {
+                if (!msg.new_peer) return;
+                if (auto [it, inserted] = actor_to_role_.try_emplace(msg.new_peer, msg.role); inserted)
+                {
+                    orchestrator_core_.add_peer(std::move(msg.new_peer), msg.role); 
+                }
+            },
             [this](msg_connection_actor_session_ready& msg) { /*TODO*/ },
             [](const auto&) {}
         }, msg);
@@ -162,11 +202,10 @@ void orchestrator_actor<Core>::on_timer()
 }
 
 template<orchestrator_core_case Core>
-void orchestrator_actor<Core>::add_peer(actor_ref_t peer)
+void orchestrator_actor<Core>::add_peer(actor_ref_t peer, actor_role role)
 {
     if (!peer) return;
-
-    send(message{sys_add_peer{std::move(peer)}});
+    send(message{sys_add_peer{std::move(peer), role}});
 }
 
 template<orchestrator_core_case Core>

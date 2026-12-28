@@ -16,18 +16,18 @@ void orchestrator_core::shutdown(std::string_view err) noexcept
     try { on_fatal_callback_(std::string(err)); } catch(...) {}
 }
 
-void orchestrator_core::handle_ping(actor_ref_t peer)
+void orchestrator_core::handle_ping(actor_role role)
 {
     if (self_ == nullptr) return;
 
-    auto peer_it {actor_peers_.find(peer)};
+    auto peer_it {actor_peers_.find(role)};
     if (peer_it == actor_peers_.end()) return;
     auto& info = peer_it->second;
 
     info.state = peer_state::WAITING_PONG;
     info.ticks_in_state = 0;
     ++(info.last_seq);
-    peer->send(message{sys_ping{self_, info.last_seq}});
+    info.actor->send(message{sys_ping{self_, info.last_seq}});
 }
 
 void orchestrator_core::handle_all_ping()
@@ -38,30 +38,30 @@ void orchestrator_core::handle_all_ping()
     }
 }
 
-void orchestrator_core::handle_pong(const sys_pong& msg)
+void orchestrator_core::handle_pong(actor_role role, std::size_t seq, bool is_starting)
 {
-    auto peer_it {actor_peers_.find(msg.sender)};
+    auto peer_it {actor_peers_.find(role)};
     if (peer_it == actor_peers_.end()) return;
     auto& info = peer_it->second;
 
-    if(msg.seq != info.last_seq || info.state != peer_state::WAITING_PONG) return;
+    if(seq != info.last_seq || info.state != peer_state::WAITING_PONG) return;
 
-    if (msg.is_starting) 
+    if (is_starting) 
     {
         info.state = peer_state::IDLE;
         info.ticks_in_state = 0;
     } 
     else 
     {
-        handle_restart(msg.sender);
+        handle_restart(role);
     }
 }
 
-void orchestrator_core::handle_restart(const actor_ref_t& peer)
+void orchestrator_core::handle_restart(actor_role role)
 {
     if (self_ == nullptr) return;
 
-    auto peer_it {actor_peers_.find(peer)};
+    auto peer_it {actor_peers_.find(role)};
     if (peer_it == actor_peers_.end()) return;
     auto& info = peer_it->second;
 
@@ -69,13 +69,13 @@ void orchestrator_core::handle_restart(const actor_ref_t& peer)
     {
         info.state = peer_state::WAITING_RESTART;
         info.ticks_in_state = 0;
-        peer->send(message{sys_restart{self_}});
+        info.actor->send(message{sys_restart{self_}});
     }
 }
 
-void orchestrator_core::handle_actor_ready(const sys_actor_ready& msg)
+void orchestrator_core::handle_actor_ready(actor_role role)
 {
-    auto peer_it {actor_peers_.find(msg.sender)};
+    auto peer_it {actor_peers_.find(role)};
     if (peer_it == actor_peers_.end()) return;
     auto& info = peer_it->second;
 
@@ -89,20 +89,20 @@ void orchestrator_core::handle_timer()
 {
     if (self_ == nullptr) return;
 
-    for (auto& [peer, info] : actor_peers_)
+    for (auto& [role, info] : actor_peers_)
     {
         switch (info.state)
         {
             case peer_state::IDLE:  
             {
-                handle_ping(peer);
+                handle_ping(role);
                 break;
             }
             case peer_state::WAITING_PONG:  
             {
                 if (info.ticks_in_state >= 1)
                 {
-                    handle_restart(peer);
+                    handle_restart(role);
                 }
                 else 
                 {
@@ -126,15 +126,23 @@ void orchestrator_core::handle_timer()
     }
 }
 
-void orchestrator_core::add_peer(actor_ref_t peer)
+void orchestrator_core::add_peer(actor_ref_t peer, actor_role role)
 {
     if (!peer) return;
-    actor_peers_.try_emplace(std::move(peer));
+    actor_peers_.try_emplace(role, std::move(peer));
 }
 
-std::optional<orchestrator_core::peer_info> orchestrator_core::get_peer_info(actor_ref_t actor_key) const noexcept
+std::optional<orchestrator_core::peer_info> orchestrator_core::get_peer_info(actor_role role_key) const noexcept
 {
-    auto actor_peer_it {actor_peers_.find(actor_key)};
-    if (actor_peer_it == actor_peers_.end()) return std::nullopt;
-    return actor_peer_it->second;
+    auto it {actor_peers_.find(role_key)};
+    if (it == actor_peers_.end()) return std::nullopt;
+    return it->second;
+}
+
+void orchestrator_core::send_msg_by_role(actor_role role, message msg) 
+{
+    if (auto peer {get_peer_info(role)}; peer.has_value())
+    {
+        peer->actor->send(std::move(msg));
+    }
 }

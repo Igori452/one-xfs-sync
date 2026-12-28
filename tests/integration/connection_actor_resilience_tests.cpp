@@ -131,13 +131,14 @@ void test_crash_and_recovery_with_orchestrator()
     faulty_connection_core::cleanup_calls = 0;
 
     std::atomic<bool> fatal_called{false};
-    auto fatal_cb = [&](std::string_view) {
+    auto fatal_cb = [&](std::string_view err) {
+        std::cerr << "FATAL: " << std::string(err) << '\n';
         fatal_called = true;
     };
 
     auto orch = std::make_shared<orchestrator_actor<>>(40ms, fatal_cb);
     auto conn = std::make_shared<connection_actor<faulty_connection_core>>(listen_ports{0, 0}, orch, 2);
-    orch->add_peer(conn);
+    orch->add_peer(conn, actor_role::CONNECTION_ACTOR);
 
     conn->start();
     orch->start();
@@ -230,7 +231,7 @@ void test_unrecoverable_crash_triggers_fatal_callback()
 
     auto orch = std::make_shared<orchestrator_actor<>>(20ms, fatal_cb);
     auto conn = std::make_shared<broken_on_restart_actor>(listen_ports{0, 0}, orch, 2);
-    orch->add_peer(conn);
+    orch->add_peer(conn, actor_role::CONNECTION_ACTOR);
 
     conn->start();
     orch->start();
@@ -257,7 +258,7 @@ void test_infinite_loop_hang_triggers_fatal_callback()
 
     auto orch = std::make_shared<orchestrator_actor<>>(20ms, fatal_cb);
     auto conn = std::make_shared<connection_actor<faulty_connection_core>>(listen_ports{0, 0}, orch, 2);
-    orch->add_peer(conn);
+    orch->add_peer(conn, actor_role::CONNECTION_ACTOR);
 
     conn->start();
     orch->start();

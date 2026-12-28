@@ -78,7 +78,7 @@ void test_orchestrator_actor() {
 
         auto orch = std::make_shared<orchestrator_actor<>>(20ms, fatal_cb);
         auto peer = std::make_shared<mock_peer_actor>(orch);
-        orch->add_peer(peer);
+        orch->add_peer(peer, actor_role::CONNECTION_ACTOR);
 
         auto second_ping_fut = peer->second_ping_promise.get_future();
         auto recovered_fut   = peer->recovered_promise.get_future();
@@ -110,7 +110,7 @@ void test_orchestrator_actor() {
 
         auto orch = std::make_shared<orchestrator_actor<>>(20ms, fatal_cb);
         auto peer = std::make_shared<mock_peer_actor>(orch);
-        orch->add_peer(peer);
+        orch->add_peer(peer, actor_role::CONNECTION_ACTOR);
 
         peer->hang_on_restart = true;
         peer->start();

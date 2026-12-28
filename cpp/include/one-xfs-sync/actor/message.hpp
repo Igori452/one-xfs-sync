@@ -89,9 +89,22 @@ struct msg_new_client
     unique_fd client_fd;
 };
 
-struct msg_remove_client 
+struct msg_path_req 
+{
+    std::string path;
+    uint64_t session;
+};
+
+struct msg_client_disconnected 
 {
     uint64_t session;
+};
+
+struct msg_path_resp
+{
+    uint64_t session;
+    std::string path;
+    bool successfull;
 };
 
 /**
@@ -106,7 +119,9 @@ using message = std::variant<
     msg_connection_actor_session_ready,
     sys_add_peer,
     msg_new_client,
-    msg_remove_client
+    msg_path_req,
+    msg_client_disconnected,
+    msg_path_resp
 >;
 
 template <typename... Ts>

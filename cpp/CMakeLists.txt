@@ -19,6 +19,7 @@ add_library(${PROJECT_NAME} STATIC
     src/core/orchestrator_core.cpp
     
     src/actors/orchestrator_actor.cpp
+    src/actors/client_session_actor.cpp
 )
 
 target_include_directories(${PROJECT_NAME} PUBLIC

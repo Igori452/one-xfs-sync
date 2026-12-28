@@ -9,6 +9,7 @@ class client_session_actor : public net_actor
         {
             unique_fd client_fd;
             net_framer framer;
+            bool close_after_write {false};
         
             client_context() = delete;
             client_context(unique_fd fd);

@@ -8,9 +8,11 @@ std::optional<uint16_t> net_codec::get_payload_size(net_codec::net_message_t typ
     uint16_t payload_size {0};
     switch (type_)
     {
-        case net_codec::net_message_t::OK:
-        case net_codec::net_message_t::REGISTER_WORKER:
-        case net_codec::net_message_t::STOP_WORK:
+        case net_message_t::OK:
+        case net_message_t::REGISTER_WORKER:
+        case net_message_t::STOP_WORK:
+        case net_message_t::PATH_RESP_ERROR:
+        case net_message_t::PATH_RESP_SUCCESS:
         {
             if (!std::holds_alternative<std::monostate>(payload_)) 
             {
@@ -18,8 +20,8 @@ std::optional<uint16_t> net_codec::get_payload_size(net_codec::net_message_t typ
             }
             break;
         }
-        case net_codec::net_message_t::ALLOC_THREADS_REQ:
-        case net_codec::net_message_t::ALLOC_THREADS_RESP:
+        case net_message_t::ALLOC_THREADS_REQ:
+        case net_message_t::ALLOC_THREADS_RESP:
         {
             if (auto* payload {std::get_if<uint16_t>(&payload_)}) 
             {
@@ -31,7 +33,7 @@ std::optional<uint16_t> net_codec::get_payload_size(net_codec::net_message_t typ
             }
             break;
         }
-        case net_codec::net_message_t::PATH_REQ:
+        case net_message_t::PATH_REQ:
         {
             if (auto* payload {std::get_if<std::string>(&payload_)}) 
             {
@@ -69,6 +71,8 @@ bool net_codec::is_valid_payload_size(net_message_t type, uint16_t payload_size)
         case net_message_t::OK:
         case net_message_t::REGISTER_WORKER:
         case net_message_t::STOP_WORK:
+        case net_message_t::PATH_RESP_ERROR:
+        case net_message_t::PATH_RESP_SUCCESS:
             return payload_size == 0;
 
         case net_message_t::ALLOC_THREADS_REQ:
@@ -173,6 +177,8 @@ std::optional<net_codec::net_message> net_codec::decode(std::span<const uint8_t>
         case net_codec::net_message_t::OK:
         case net_codec::net_message_t::STOP_WORK:
         case net_codec::net_message_t::REGISTER_WORKER:
+        case net_message_t::PATH_RESP_ERROR:
+        case net_message_t::PATH_RESP_SUCCESS:
         {
             msg.payload = std::monostate{};
             break;

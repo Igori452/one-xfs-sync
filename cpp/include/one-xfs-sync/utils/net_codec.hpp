@@ -18,6 +18,8 @@ class net_codec
             STOP_WORK           = 4,
             REGISTER_WORKER     = 5,
             PATH_REQ            = 6,
+            PATH_RESP_ERROR     = 7,
+            PATH_RESP_SUCCESS   = 8,
         };
 
         using payload_t = std::variant<std::monostate, uint16_t, std::string>;

@@ -68,7 +68,6 @@ void actor::send(message msg)
 {
     {
         std::lock_guard lock(mutex_);
-        if (!running_) return;
         mailbox_.push(std::move(msg));
     }
     on_notify();
@@ -76,10 +75,18 @@ void actor::send(message msg)
 
 void actor::start() 
 {
-    std::lock_guard lock(mutex_);
-    if (running_) return;
-    running_ = true;
-    thread_ = std::jthread([this] { run_loop(); });
+    bool has_pending = false;
+    {
+        std::lock_guard lock(mutex_);
+        if (running_) return;
+        running_ = true;
+        has_pending = !mailbox_.empty();
+        thread_ = std::jthread([this] { run_loop(); });
+    }
+    if (has_pending)
+    {
+        on_notify();
+    }
 }
 
 void actor::stop() 

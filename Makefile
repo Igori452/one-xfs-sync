@@ -9,7 +9,7 @@ dest-img:
 	docker rmi $(IMAGE)
 
 up:
-	docker run -d --name $(CONTAINER) -v "$(PWD):/app" $(IMAGE)
+	docker run -d --privileged --name $(CONTAINER) -v "$(PWD):/app" $(IMAGE)
 
 down:
 	docker rm $(CONTAINER)

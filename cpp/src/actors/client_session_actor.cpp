@@ -110,7 +110,7 @@ void client_session_actor::handle_net_event(net_event_t event)
 
     auto client_disconnected {[this, &session_it](){
         const uint64_t session = session_it->second;
-        orchestrator_->send(message{msg_client_disconnected{session}});
+        orchestrator_->send(message{msg_client_disconnected{shared_from_this(), session}});
         handle_remove_client(session);
     }};
 
@@ -154,7 +154,7 @@ void client_session_actor::handle_net_event(net_event_t event)
                     }
                     case net_codec::net_message_t::STOP_WORK:
                     {
-                        orchestrator_->send(message{msg_client_disconnected{session_it->second}});
+                        orchestrator_->send(message{msg_client_disconnected{shared_from_this(), session_it->second}});
                         handle_remove_client(session_it->second);
                         return;
                     }
@@ -170,7 +170,7 @@ void client_session_actor::handle_net_event(net_event_t event)
             const uint64_t session = session_it->second;
             if (!dispatcher.on_writable(event.fd))
             {
-                orchestrator_->send(message{msg_client_disconnected{session}});
+                orchestrator_->send(message{msg_client_disconnected{shared_from_this(), session}});
                 handle_remove_client(session);
                 break;
             }
@@ -184,7 +184,7 @@ void client_session_actor::handle_net_event(net_event_t event)
         case NET_EVENT_DISCONNECT:
         case NET_EVENT_ERROR:
         {
-            orchestrator_->send(message{msg_client_disconnected{session_it->second}});
+            orchestrator_->send(message{msg_client_disconnected{shared_from_this(), session_it->second}});
             handle_remove_client(session_it->second);
             break;
         }
@@ -200,7 +200,7 @@ void client_session_actor::add_new_client(uint64_t session, unique_fd fd)
 
 void client_session_actor::remove_client(uint64_t session)
 {
-    send(message{msg_client_disconnected{session}});
+    send(message{msg_client_disconnected{shared_from_this(), session}});
 }
 
 client_session_actor::~client_session_actor()

@@ -7,7 +7,7 @@
 template<typename T>
 concept orchestrator_core_case = requires(
     T core, actor_ref_t peer, actor_role role,
-    std::size_t seq, bool is_starting, std::string_view err)
+    std::size_t seq, bool is_starting, std::string_view err, message msg)
 {
     { core.set_self(peer) } noexcept;
     { core.handle_all_ping() };
@@ -17,6 +17,7 @@ concept orchestrator_core_case = requires(
     { core.handle_timer() };
     { core.shutdown(err) } noexcept;
     { core.add_peer(peer, role) };
+    { core.send_msg_by_role(role, std::move(msg)) };
 };
 
 template<orchestrator_core_case Core = orchestrator_core>
@@ -170,7 +171,31 @@ void orchestrator_actor<Core>::on_receive(message& msg)
                     orchestrator_core_.add_peer(std::move(msg.new_peer), msg.role); 
                 }
             },
-            [this](msg_connection_actor_session_ready& msg) { /*TODO*/ },
+            [this](msg_connection_actor_session_ready& msg) 
+            {  
+                orchestrator_core_.send_msg_by_role(actor_role::CLIENT_SESSION_ACTOR, message{msg_new_client{msg.session.session_id, std::move(msg.session.control_fd)}});
+            },
+            [this](msg_path_req& msg) 
+            { 
+                orchestrator_core_.send_msg_by_role(actor_role::SCANNER_ACTOR, std::move(msg));
+            },
+            [this](msg_path_resp& msg) 
+            {
+                orchestrator_core_.send_msg_by_role(actor_role::CLIENT_SESSION_ACTOR, std::move(msg));
+            },
+            [this](msg_client_disconnected& msg) 
+            {
+                auto role {find_role(msg.sender)};
+                if (role == actor_role::CLIENT_SESSION_ACTOR)
+                {
+                    /*TODO*/
+                }
+                /*
+                else if (role == ...)
+                {
+                    orche
+                }*/
+            },
             [](const auto&) {}
         }, msg);
     });

@@ -11,6 +11,7 @@ enum class actor_role
 {
     CONNECTION_ACTOR,
     CLIENT_SESSION_ACTOR,
+    SCANNER_ACTOR,
 };
 
 /**
@@ -103,6 +104,7 @@ struct msg_path_req
 
 struct msg_client_disconnected 
 {
+    actor_ref_t sender;
     uint64_t session;
 };
 

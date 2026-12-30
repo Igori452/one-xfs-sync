@@ -18,6 +18,12 @@ target_compile_options(net_loop_tests PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME NetLoopUnitTests COMMAND net_loop_tests)
 
 
+add_executable(xfs_utils tests/unit/xfs_utils_tests.cpp)
+target_link_libraries(xfs_utils PRIVATE c_layer Threads::Threads)
+target_compile_options(xfs_utils PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME XfsUtilsTests COMMAND xfs_utils)
+
+
 add_executable(net_dispatcher_tests tests/unit/net_dispatcher_tests.cpp)
 target_link_libraries(net_dispatcher_tests PRIVATE cpp_layer)
 target_compile_options(net_dispatcher_tests PRIVATE -Wall -Wextra -Wpedantic)

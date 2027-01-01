@@ -27,6 +27,15 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Install dependencies & mount XFS
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xfsprogs xfslibs-dev
+          sudo mkdir -p /mnt/xfs_test
+          sudo truncate -s 512M /var/tmp/xfs_test.img
+          sudo mkfs.xfs -f -d agcount=4 /var/tmp/xfs_test.img
+          sudo mount -o loop /var/tmp/xfs_test.img /mnt/xfs_test
+
       - name: Configure
         run: >
           cmake -B build
@@ -40,4 +49,4 @@ jobs:
       - name: Test
         env:
           TSAN_OPTIONS: "halt_on_error=1 second_deadlock_stack=1"
-        run: ctest --test-dir build --output-on-failure ${{ matrix.repeat_opt }}
+        run: sudo -E ctest --test-dir build --output-on-failure ${{ matrix.repeat_opt }}

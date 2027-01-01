@@ -2,7 +2,7 @@
 
 #include "one-xfs-sync/actors/orchestrator_actor.hpp"
 
-class scanner_actor : public supervised_actor
+class scanner_actor : public worker_actor
 {
     private:
             

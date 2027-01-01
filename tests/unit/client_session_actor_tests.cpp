@@ -16,7 +16,7 @@ using namespace std::chrono_literals;
 class mock_orchestrator_actor : public actor
 {
     private:
-        void run_loop() override {}
+        void run_loop() noexcept override {}
     protected:
         void on_receive(message&) override {}
 

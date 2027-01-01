@@ -21,7 +21,7 @@ class actor : public std::enable_shared_from_this<actor>
 
         bool running_ {false};
 
-        virtual void run_loop();
+        virtual void run_loop() noexcept;
         bool is_system_message(const message& msg) const noexcept;
 
     protected:

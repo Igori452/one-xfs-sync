@@ -5,6 +5,9 @@
 #include <queue>
 #include <thread>
 
+class thread_pool;
+using thread_pool_ref_t = std::shared_ptr<thread_pool>;
+
 class unique_task 
 {
     private:

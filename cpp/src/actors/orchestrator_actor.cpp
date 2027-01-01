@@ -74,42 +74,57 @@ net_loop* net_actor::net_loop_get() const noexcept
     return net_loop_.get();
 }
 
-void net_actor::run_loop()
+void net_actor::run_loop() noexcept
 {
-    net_event_t events[NET_EVENTS_SIZE];
-    while(true)
-    {   
-        const int timeout {has_pending_message() ? 0 : -1};
-        int evs = net_loop_wait(net_loop_.get(), events, NET_EVENTS_SIZE, timeout);
-        if (evs < 0)
-        {
-            break;
-        }
+    try
+    {
+        net_event_t events[NET_EVENTS_SIZE];
+        while(true)
+        {   
+            const int timeout {has_pending_message() ? 0 : -1};
+            int evs = net_loop_wait(net_loop_.get(), events, NET_EVENTS_SIZE, timeout);
+            if (evs < 0)
+            {
+                break;
+            }
 
-        if (!is_running()) break;
-        
-        std::size_t ticks {0};
-        while(ticks < MAX_WORK_TICKS)
-        {
-            auto msg = try_pop_message();
-            if (!msg || !is_running()) break;
-            if (handle_system_message(*msg)) continue;
+            if (!is_running()) break;
+            
+            std::size_t ticks {0};
+            while(ticks < MAX_WORK_TICKS)
+            {
+                auto msg = try_pop_message();
+                if (!msg || !is_running()) break;
+                if (handle_system_message(*msg)) continue;
 
-            ++ticks;
-            safe_execute([this, &msg](){ on_receive(*msg); });
-        }
+                ++ticks;
+                safe_execute([this, &msg](){ on_receive(*msg); });
+            }
 
-        if (state_ == state_t::RUNNING)
-        {
-            safe_execute([this, &events, evs](){
-                for (int i {0}; i < evs; ++i)
-                {
-                    if (!is_running() || state_ != state_t::RUNNING) break;
-                    handle_net_event(events[i]);
-                }
-            });
+            if (state_ == state_t::RUNNING)
+            {
+                safe_execute([this, &events, evs](){
+                    for (int i {0}; i < evs; ++i)
+                    {
+                        if (!is_running() || state_ != state_t::RUNNING) break;
+                        handle_net_event(events[i]);
+                    }
+                });
+            }
         }
+        on_cleanup();
     }
+    catch (const std::exception& e)
+    {
+        state_ = state_t::FAILED;
+        try { orchestrator_->send(sys_actor_failed{shared_from_this(), e.what()}); } catch (...) {}
+    }
+    catch (...)
+    {
+        state_ = state_t::FAILED;
+        try { orchestrator_->send(sys_actor_failed{shared_from_this(), "Fatal infrastructure exception in net_actor"}); } catch (...) {}
+    }
+
     on_cleanup();
 }
 
@@ -124,4 +139,13 @@ void net_actor::on_notify()
 void net_actor::on_stop() 
 {
     on_notify();
+}
+
+worker_actor::worker_actor(actor_ref_t orchestrator, thread_pool_ref_t pool)
+: supervised_actor(std::move(orchestrator)), pool_(std::move(pool)) 
+{
+    if (!pool_)
+    {
+        throw std::invalid_argument("worker_actor: thread_pool cannot be null");
+    }
 }

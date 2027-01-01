@@ -3,6 +3,7 @@
 #include "one-xfs-sync/actor/actor.hpp"
 #include "one-xfs-sync/core/orchestrator_core.hpp"
 #include "one-xfs-sync/epoll_manager/epoll_manager.h"
+#include "one-xfs-sync/utils/thread_pool.hpp"
 
 template<typename T>
 concept orchestrator_core_case = requires(
@@ -84,7 +85,7 @@ class net_actor : public supervised_actor
 
         net_loop_ptr net_loop_ {nullptr, &net_loop_destroy};
 
-        void run_loop() override;
+        void run_loop() noexcept override;
         virtual void handle_net_event(net_event_t event) = 0;
 
     protected:
@@ -96,6 +97,20 @@ class net_actor : public supervised_actor
     public:
         net_actor() = delete;
         net_actor(actor_ref_t orchestrator);
+};
+
+class worker_actor : public supervised_actor
+{
+    private:
+        thread_pool_ref_t pool_;
+
+    protected:
+        template <typename Func>
+        bool run_async(Func&& func) noexcept;
+
+    public:
+        worker_actor() = delete;
+        worker_actor(actor_ref_t orchestrator, thread_pool_ref_t pool);
 };
 
 template<orchestrator_core_case Core>
@@ -262,4 +277,10 @@ void supervised_actor::safe_execute(Func&& func) noexcept
     {
         handle_error("Unknown fatal exception");
     }
+}
+
+template <typename Func>
+bool worker_actor::run_async(Func&& func) noexcept
+{
+
 }

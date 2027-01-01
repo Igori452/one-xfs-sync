@@ -1,54 +1,58 @@
 #include "one-xfs-sync/actor/actor.hpp"
 
-void actor::run_loop() 
+void actor::run_loop() noexcept
 {
-    on_start();
-
-    std::unique_lock lock(mutex_);
-    auto cond_wait {[this](){ return !sys_mailbox_.empty() || !mailbox_.empty() || !running_; }};
-
-    auto on_receive_msg {[this, &lock](std::queue<message>& q_msgs){
-        message msg {std::move(q_msgs.front())};
-        q_msgs.pop();
-    
-        lock.unlock();
-        on_receive(msg);
-        lock.lock();
-    }};
-
-    while(true)
+    try
     {
-        auto wakeup {next_wakeup_time()};
+        on_start();
 
-        if (wakeup.has_value())
-        {
-            cv_.wait_until(lock, *wakeup, cond_wait);
-        }
-        else 
-        {
-            cv_.wait(lock, cond_wait);
-        }
+        std::unique_lock lock(mutex_);
+        auto cond_wait {[this](){ return !sys_mailbox_.empty() || !mailbox_.empty() || !running_; }};
 
-        if (!running_) return;
-
-        while(!sys_mailbox_.empty())
-        {
-            on_receive_msg(sys_mailbox_);
-        }
-
-        std::size_t ticks {0};
-        while(!mailbox_.empty() && MAX_WORK_TICKS > ticks++)
-        {
-            on_receive_msg(mailbox_);
-        }
-
-        if (auto current_wakeup {next_wakeup_time()}; current_wakeup.has_value() && now() >= *current_wakeup)
-        {
+        auto on_receive_msg {[this, &lock](std::queue<message>& q_msgs){
+            message msg {std::move(q_msgs.front())};
+            q_msgs.pop();
+        
             lock.unlock();
-            on_timer();
+            on_receive(msg);
             lock.lock();
+        }};
+
+        while(true)
+        {
+            auto wakeup {next_wakeup_time()};
+
+            if (wakeup.has_value())
+            {
+                cv_.wait_until(lock, *wakeup, cond_wait);
+            }
+            else 
+            {
+                cv_.wait(lock, cond_wait);
+            }
+
+            if (!running_) return;
+
+            while(!sys_mailbox_.empty())
+            {
+                on_receive_msg(sys_mailbox_);
+            }
+
+            std::size_t ticks {0};
+            while(!mailbox_.empty() && MAX_WORK_TICKS > ticks++)
+            {
+                on_receive_msg(mailbox_);
+            }
+
+            if (auto current_wakeup {next_wakeup_time()}; current_wakeup.has_value() && now() >= *current_wakeup)
+            {
+                lock.unlock();
+                on_timer();
+                lock.lock();
+            }
         }
     }
+    catch(...) {}
 }
 
 bool actor::is_system_message(const message& msg) const noexcept

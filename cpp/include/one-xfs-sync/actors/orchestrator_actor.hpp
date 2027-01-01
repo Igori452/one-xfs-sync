@@ -84,12 +84,12 @@ class net_actor : public supervised_actor
 
         net_loop_ptr net_loop_ {nullptr, &net_loop_destroy};
 
+        void run_loop() override;
         virtual void handle_net_event(net_event_t event) = 0;
 
     protected:
         net_loop* net_loop_get() const noexcept;
 
-        void run_loop() override;
         void on_notify() override;
         void on_stop() override;
 

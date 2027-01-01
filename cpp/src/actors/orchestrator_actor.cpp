@@ -79,7 +79,8 @@ void net_actor::run_loop()
     net_event_t events[NET_EVENTS_SIZE];
     while(true)
     {   
-        int evs = net_loop_wait(net_loop_.get(), events, NET_EVENTS_SIZE, -1);
+        const int timeout {has_pending_message() ? 0 : -1};
+        int evs = net_loop_wait(net_loop_.get(), events, NET_EVENTS_SIZE, timeout);
         if (evs < 0)
         {
             break;
@@ -87,11 +88,14 @@ void net_actor::run_loop()
 
         if (!is_running()) break;
         
-        while(auto msg = try_pop_message())
+        std::size_t ticks {0};
+        while(ticks < MAX_WORK_TICKS)
         {
-            if (!is_running()) break;
+            auto msg = try_pop_message();
+            if (!msg || !is_running()) break;
             if (handle_system_message(*msg)) continue;
 
+            ++ticks;
             safe_execute([this, &msg](){ on_receive(*msg); });
         }
 

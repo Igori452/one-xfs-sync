@@ -8,6 +8,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 add_library(${PROJECT_NAME} STATIC
+    src/utils/thread_pool.cpp
     src/utils/net_dispatcher.cpp
     src/utils/net_codec.cpp
     src/utils/net_framer.cpp

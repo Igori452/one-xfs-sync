@@ -72,6 +72,11 @@ struct sys_actor_failed
     std::string reason; ///< Диагностическое описание причины сбоя (текст исключения).
 };
 
+struct sys_worker_failed 
+{
+    std::string reason;
+};
+
 struct sys_add_peer 
 {
     actor_ref_t new_peer;
@@ -124,6 +129,7 @@ using message = std::variant<
     sys_pong,
     sys_actor_ready,
     sys_actor_failed,
+    sys_worker_failed,
     msg_connection_actor_session_ready,
     sys_add_peer,
     msg_new_client,

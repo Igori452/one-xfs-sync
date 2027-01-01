@@ -48,6 +48,12 @@ target_compile_options(unique_fd_tests PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME UniqueFdTests COMMAND unique_fd_tests)
 
 
+add_executable(thread_pool_tests tests/unit/thread_pool_tests.cpp)
+target_link_libraries(thread_pool_tests PRIVATE cpp_layer)
+target_compile_options(thread_pool_tests PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME ThreadPoolTests COMMAND thread_pool_tests)
+
+
 add_executable(connection_core_tests tests/unit/connection_core_tests.cpp)
 target_link_libraries(connection_core_tests PRIVATE cpp_layer)
 target_compile_options(connection_core_tests PRIVATE -Wall -Wextra -Wpedantic)

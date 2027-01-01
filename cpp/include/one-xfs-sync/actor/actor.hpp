@@ -12,19 +12,25 @@
 class actor : public std::enable_shared_from_this<actor>
 {
     private:
-        virtual void run_loop();
-
+        std::queue<message> sys_mailbox_;
         std::queue<message> mailbox_;
+
         std::mutex mutex_;
         std::condition_variable cv_;
         std::jthread thread_;
 
         bool running_ {false};
 
+        virtual void run_loop();
+        bool is_system_message(const message& msg) const noexcept;
+
     protected:
+        static constexpr std::size_t MAX_WORK_TICKS = 300;
+
         using clock = std::chrono::steady_clock;
         using time_point = clock::time_point;
 
+        bool has_pending_message();
         bool is_running();
         std::optional<message> try_pop_message();
 

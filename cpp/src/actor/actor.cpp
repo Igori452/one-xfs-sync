@@ -5,7 +5,16 @@ void actor::run_loop()
     on_start();
 
     std::unique_lock lock(mutex_);
-    auto cond_wait {[this](){ return !mailbox_.empty() || !running_; }};
+    auto cond_wait {[this](){ return !sys_mailbox_.empty() || !mailbox_.empty() || !running_; }};
+
+    auto on_receive_msg {[this, &lock](std::queue<message>& q_msgs){
+        message msg {std::move(q_msgs.front())};
+        q_msgs.pop();
+    
+        lock.unlock();
+        on_receive(msg);
+        lock.lock();
+    }};
 
     while(true)
     {
@@ -22,14 +31,15 @@ void actor::run_loop()
 
         if (!running_) return;
 
-        while(!mailbox_.empty())
+        while(!sys_mailbox_.empty())
         {
-            message msg {std::move(mailbox_.front())};
-            mailbox_.pop();
-        
-            lock.unlock();
-            on_receive(msg);
-            lock.lock();
+            on_receive_msg(sys_mailbox_);
+        }
+
+        std::size_t ticks {0};
+        while(!mailbox_.empty() && MAX_WORK_TICKS > ticks++)
+        {
+            on_receive_msg(mailbox_);
         }
 
         if (auto current_wakeup {next_wakeup_time()}; current_wakeup.has_value() && now() >= *current_wakeup)
@@ -39,6 +49,23 @@ void actor::run_loop()
             lock.lock();
         }
     }
+}
+
+bool actor::is_system_message(const message& msg) const noexcept
+{
+    return std::holds_alternative<sys_ping>(msg) ||
+           std::holds_alternative<sys_restart>(msg) ||
+           std::holds_alternative<sys_worker_failed>(msg) ||
+           std::holds_alternative<sys_add_peer>(msg) ||
+           std::holds_alternative<sys_pong>(msg) ||
+           std::holds_alternative<sys_actor_ready>(msg) ||
+           std::holds_alternative<sys_actor_failed>(msg);
+}
+
+bool actor::has_pending_message()
+{
+    std::lock_guard lock(mutex_);
+    return !sys_mailbox_.empty() || !mailbox_.empty();
 }
 
 actor::~actor() { stop(); }
@@ -68,7 +95,15 @@ void actor::send(message msg)
 {
     {
         std::lock_guard lock(mutex_);
-        mailbox_.push(std::move(msg));
+        
+        if (is_system_message(msg)) 
+        {
+            sys_mailbox_.push(std::move(msg));
+        }
+        else
+        {
+            mailbox_.push(std::move(msg));
+        }
     }
     on_notify();
 }
@@ -80,7 +115,7 @@ void actor::start()
         std::lock_guard lock(mutex_);
         if (running_) return;
         running_ = true;
-        has_pending = !mailbox_.empty();
+        has_pending = !sys_mailbox_.empty() || !mailbox_.empty();
         thread_ = std::jthread([this] { run_loop(); });
     }
     if (has_pending)
@@ -112,13 +147,22 @@ bool actor::is_running()
 std::optional<message> actor::try_pop_message()
 {
     std::unique_lock lock(mutex_);
-    if (mailbox_.empty())
+    if (sys_mailbox_.empty() && mailbox_.empty())
     {
         return std::nullopt;
     }
 
-    message msg {std::move(mailbox_.front())};
-    mailbox_.pop();
+    message msg;
+    if (!sys_mailbox_.empty())
+    {
+        msg = std::move(sys_mailbox_.front());
+        sys_mailbox_.pop();
+    }
+    else 
+    {
+        msg = std::move(mailbox_.front());
+        mailbox_.pop();
+    }
 
     return msg;
 }

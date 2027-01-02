@@ -203,13 +203,12 @@ void orchestrator_actor<Core>::on_receive(message& msg)
                 auto role {find_role(msg.sender)};
                 if (role == actor_role::CLIENT_SESSION_ACTOR)
                 {
-                    /*TODO*/
+                    orchestrator_core_.send_msg_by_role(actor_role::SCANNER_ACTOR, std::move(msg));
                 }
-                /*
-                else if (role == ...)
+                else if (role == actor_role::SCANNER_ACTOR)
                 {
-                    orche
-                }*/
+                    orchestrator_core_.send_msg_by_role(actor_role::CLIENT_SESSION_ACTOR, std::move(msg));
+                }
             },
             [](const auto&) {}
         }, msg);
@@ -282,5 +281,26 @@ void supervised_actor::safe_execute(Func&& func) noexcept
 template <typename Func>
 bool worker_actor::run_async(Func&& func) noexcept
 {
+    return safe_execute([this, f = std::forward<Func>(func)]()
+    {
+        std::weak_ptr<actor> weak_self {weak_from_this()};
+        pool_->submit([weak_self, task = std::move(f)]() noexcept 
+        {
+            auto self {weak_self.lock()};
+            if (!self) return;
 
+            try
+            {
+                task();
+            }
+            catch (const std::exception& e)
+            {
+                try { self->send(message{sys_worker_failed{e.what()}}); } catch (...) {}
+            }
+            catch (...)
+            {
+                try { self->send(message{sys_worker_failed{"Unknown exception in worker_actor"}}); } catch (...) {}
+            } 
+        });
+    });
 }

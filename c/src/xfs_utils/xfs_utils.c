@@ -80,6 +80,27 @@ int xfs_thaw_fs(int mount_fd)
     return 0;
 }
 
+int xfs_open_dir(const char* path)
+{
+    if (!path) return -EINVAL;
+    int fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    return (fd < 0) ? -errno : fd;
+}
+
+int xfs_open_dir_at(int dir_fd, const char* name)
+{
+    if (dir_fd < 0 || !name) return -EINVAL;
+    int fd = openat(dir_fd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    return (fd < 0) ? -errno : fd;
+}
+
+int xfs_dup_fd(int fd)
+{
+    if (fd < 0) return -EINVAL;
+    int dup_fd = fcntl(fd, F_DUPFD_CLOEXEC, 0);
+    return (dup_fd < 0) ? -errno : dup_fd;
+}
+
 int xfs_scan_directory(int dir_fd, const xfs_fs_info_t* fs_info, xfs_dir_entry_cb cb, void* user_data)
 {
     if (dir_fd < 0 || !fs_info || !cb) return -EINVAL;

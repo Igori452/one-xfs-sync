@@ -120,6 +120,11 @@ struct msg_path_resp
     bool successfull;
 };
 
+struct msg_scan_session_done 
+{
+    uint64_t session;
+};
+
 /**
  * @brief Универсальный контейнер межпоточного обмена сообщениями между акторами.
  */
@@ -135,7 +140,8 @@ using message = std::variant<
     msg_new_client,
     msg_path_req,
     msg_client_disconnected,
-    msg_path_resp
+    msg_path_resp,
+    msg_scan_session_done
 >;
 
 template <typename... Ts>
